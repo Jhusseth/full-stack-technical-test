@@ -8,11 +8,26 @@ TEMPLATE_FILE="${2:?Falta la ruta del template}"
 shift 2
 PARAM_OVERRIDES=("$@")
 
-if aws cloudformation describe-stacks --stack-name "$STACK_NAME" >/dev/null 2>&1; then
-  CHANGE_SET_TYPE="UPDATE"
-else
-  CHANGE_SET_TYPE="CREATE"
-fi
+# Tipo de changeset segun el ESTADO real del stack: un stack en
+# REVIEW_IN_PROGRESS es un placeholder de un preview CREATE que nunca se
+# ejecuto (CloudFormation no lo borra al borrar el changeset) y solo admite
+# changesets CREATE; un stack desplegado admite UPDATE.
+STACK_STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+  --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "MISSING")
+WAS_PHANTOM="false"
+case "$STACK_STATUS" in
+  CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE|UPDATE_ROLLBACK_FAILED|UPDATE_FAILED|IMPORT_COMPLETE)
+    CHANGE_SET_TYPE="UPDATE" ;;
+  REVIEW_IN_PROGRESS)
+    CHANGE_SET_TYPE="CREATE"
+    WAS_PHANTOM="true" ;;
+  MISSING)
+    CHANGE_SET_TYPE="CREATE"
+    WAS_PHANTOM="true" ;;
+  *)
+    echo "::error::El stack ${STACK_NAME} esta en estado ${STACK_STATUS}; no admite preview. Ejecuta scripts/delete-stack.sh y reintenta." >&2
+    exit 1 ;;
+esac
 
 CHANGE_SET_NAME="preview-$(date -u +%Y%m%d%H%M%S)-${RANDOM}"
 
@@ -43,6 +58,12 @@ cleanup() {
   aws cloudformation delete-change-set \
     --stack-name "$STACK_NAME" \
     --change-set-name "$CHANGE_SET_NAME" >/dev/null 2>&1 || true
+  # Borrar el changeset NO elimina un placeholder REVIEW_IN_PROGRESS: si el
+  # preview se hizo sobre un stack inexistente/fantasma, se borra el stack
+  # para no dejarlo colgado.
+  if [ "$WAS_PHANTOM" = "true" ]; then
+    aws cloudformation delete-stack --stack-name "$STACK_NAME" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 
