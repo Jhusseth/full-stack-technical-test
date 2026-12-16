@@ -1,6 +1,11 @@
 name: CI Frontend
 
 on:
+  push:
+    branches-ignore: [master]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/ci-frontend.yml'
   pull_request:
     paths:
       - 'frontend/**'
@@ -34,25 +39,31 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      - name: ESLint
-        run: npm run lint
-
-      - name: Prettier
-        run: npm run format:check
-
-      - name: Stylelint
-        run: npm run stylelint
-
-      - name: TypeScript
-        run: npm run typecheck
-
       - name: Pruebas unitarias con cobertura
         run: npm run test:coverage
 
+      - name: ESLint
+        if: github.event_name == 'pull_request'
+        run: npm run lint
+
+      - name: Prettier
+        if: github.event_name == 'pull_request'
+        run: npm run format:check
+
+      - name: Stylelint
+        if: github.event_name == 'pull_request'
+        run: npm run stylelint
+
+      - name: TypeScript
+        if: github.event_name == 'pull_request'
+        run: npm run typecheck
+
       - name: Auditoría de dependencias
+        if: github.event_name == 'pull_request'
         run: npm run audit
 
       - name: Build de producción
+        if: github.event_name == 'pull_request'
         run: npm run build
         env:
           VITE_API_BASE_URL: /api/v1

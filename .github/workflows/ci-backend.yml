@@ -1,6 +1,11 @@
 name: CI Backend
 
 on:
+  push:
+    branches-ignore: [master]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/ci-backend.yml'
   pull_request:
     paths:
       - 'backend/**'
@@ -47,39 +52,49 @@ jobs:
       - name: Generar cliente Prisma
         run: npm run prisma:generate
 
-      - name: Validar esquema Prisma
-        run: npm run prisma:validate
-
-      - name: ESLint
-        run: npm run lint
-
-      - name: Prettier
-        run: npm run format:check
-
-      - name: TypeScript
-        run: npm run typecheck
-
       - name: Pruebas unitarias y de integración con cobertura
         run: npm run test:coverage
 
+      - name: Validar esquema Prisma
+        if: github.event_name == 'pull_request'
+        run: npm run prisma:validate
+
+      - name: ESLint
+        if: github.event_name == 'pull_request'
+        run: npm run lint
+
+      - name: Prettier
+        if: github.event_name == 'pull_request'
+        run: npm run format:check
+
+      - name: TypeScript
+        if: github.event_name == 'pull_request'
+        run: npm run typecheck
+
       - name: Pruebas contra PostgreSQL real (Testcontainers)
+        if: github.event_name == 'pull_request'
         run: RUN_DB_TESTS=1 npx jest test/db.integration.spec.ts --coverage=false
         env:
           TESTCONTAINERS_RYUK_DISABLED: 'true'
 
       - name: Reglas de arquitectura (dependency-cruiser)
+        if: github.event_name == 'pull_request'
         run: npm run test:arch
 
       - name: Auditoría de dependencias
+        if: github.event_name == 'pull_request'
         run: npm run audit
 
       - name: Build
+        if: github.event_name == 'pull_request'
         run: npm run build
 
       - name: Construir imagen Docker
+        if: github.event_name == 'pull_request'
         run: docker build -t checkout-api:ci .
 
       - name: Escaneo de imagen con Trivy
+        if: github.event_name == 'pull_request'
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: checkout-api:ci
