@@ -39,7 +39,7 @@ variable "origin_secret_parameter_arn" {
 
 variable "origin_secret_parameter_name" {
   type        = string
-  default     = "/checkout/prod/origin-secret"
+  default     = "/prod/origin-secret"
   description = "Nombre del parámetro SSM con el secreto X-Origin-Verify"
 }
 

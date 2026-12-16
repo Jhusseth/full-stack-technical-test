@@ -16,11 +16,16 @@ fi
 
 CHANGE_SET_NAME="preview-$(date -u +%Y%m%d%H%M%S)-${RANDOM}"
 
+# El template supera los 51,200 bytes admitidos en templateBody inline:
+# se sube a S3 (creando el bucket si no existe) y se usa --template-url.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TEMPLATE_URL=$(bash "${SCRIPT_DIR}/upload-template.sh" "$STACK_NAME" "$TEMPLATE_FILE")
+
 CREATE_ARGS=(
   --stack-name "$STACK_NAME"
   --change-set-name "$CHANGE_SET_NAME"
   --change-set-type "$CHANGE_SET_TYPE"
-  --template-body "file://${TEMPLATE_FILE}"
+  --template-url "$TEMPLATE_URL"
   --capabilities CAPABILITY_NAMED_IAM
   --include-nested-stacks
 )

@@ -469,18 +469,18 @@ CI, revisión, historial lineal y sin push directo; commits validados con commit
 **Secrets de GitHub (solo para `cd-infra`, nunca se usan en código):** `DATABASE_URL`,
 `GATEWAY_PRIVATE_KEY`, `GATEWAY_INTEGRITY_SECRET`, `GATEWAY_EVENTS_SECRET`, `ORIGIN_SECRET`.
 
-**Parámetros en AWS SSM Parameter Store** (`/checkout/prod/…`, los secretos como `SecureString`
+**Parámetros en AWS SSM Parameter Store** (`/prod/…`, los secretos como `SecureString`
 cifrados con `alias/aws/ssm`; los lee el agente de ECS al iniciar la tarea):
 
 | Parámetro | Tipo | Uso |
 |-----------|------|-----|
-| `/checkout/prod/database-url` | SecureString | `DATABASE_URL` (con `sslmode=require`) |
-| `/checkout/prod/gateway/private-key` | SecureString | Llave privada de la pasarela |
-| `/checkout/prod/gateway/integrity-secret` | SecureString | Firma de integridad SHA-256 |
-| `/checkout/prod/gateway/events-secret` | SecureString | Verificación HMAC de webhooks |
-| `/checkout/prod/origin-secret` | SecureString | Header `X-Origin-Verify` (32+ bytes aleatorios) |
-| `/checkout/prod/gateway/public-key` | String | Llave pública del ambiente (tokenización de tarjetas) |
-| `/checkout/prod/gateway/base-url` | String | URL base `/v1` de la pasarela sandbox |
+| `/prod/database-url` | SecureString | `DATABASE_URL` (con `sslmode=require`) |
+| `/prod/gateway/private-key` | SecureString | Llave privada de la pasarela |
+| `/prod/gateway/integrity-secret` | SecureString | Firma de integridad SHA-256 |
+| `/prod/gateway/events-secret` | SecureString | Verificación HMAC de webhooks |
+| `/prod/origin-secret` | SecureString | Header `X-Origin-Verify` (32+ bytes aleatorios) |
+| `/prod/gateway/public-key` | String | Llave pública del ambiente (tokenización de tarjetas) |
+| `/prod/gateway/base-url` | String | URL base `/v1` de la pasarela sandbox |
 
 ---
 
@@ -490,16 +490,20 @@ CloudFormation gestiona su propio estado (no requiere bucket de estado). El deta
 está en `infra/cloudformation/README.md`.
 
 ```bash
-STACK_NAME=checkout-platform-prod
+STACK_NAME=prod-checkout-platform
 
 # Vista previa (changeset sin ejecutar)
 bash infra/cloudformation/scripts/changeset-preview.sh \
   "$STACK_NAME" infra/cloudformation/template.yaml
 
 # Despliegue (crea o actualiza el stack)
+# La plantilla se sube automáticamente a S3 (bucket prod-deployments-<cuenta>)
+# porque supera el límite de 51,200 bytes del templateBody inline.
+TEMPLATE_URL=$(bash infra/cloudformation/scripts/upload-template.sh \
+  "$STACK_NAME" infra/cloudformation/template.yaml)
 aws cloudformation deploy \
   --stack-name "$STACK_NAME" \
-  --template-file infra/cloudformation/template.yaml \
+  --template-url "$TEMPLATE_URL" \
   --capabilities CAPABILITY_NAMED_IAM \
   --no-fail-on-empty-changeset \
   --parameter-overrides \
@@ -519,7 +523,7 @@ aws cloudformation deploy \
   - API: `https://<distribution>.cloudfront.net/api/v1`
   - Swagger UI (si `ENABLE_DOCS=true`): `https://<distribution>.cloudfront.net/docs`
   - Mozilla Observatory: _pendiente de ejecutar sobre la URL desplegada_ (objetivo A/A+).
-- **Cierre:** `bash infra/cloudformation/scripts/delete-stack.sh checkout-platform-prod` (o
+- **Cierre:** `bash infra/cloudformation/scripts/delete-stack.sh prod-checkout-platform` (o
   `cd-infra` con `confirm_destroy=DESTROY`).
 
 ### Costo estimado (2 semanas, us-east-1, un solo entorno)

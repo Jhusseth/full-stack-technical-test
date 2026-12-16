@@ -74,7 +74,7 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
   }
 }
 
-# Rol de ejecución: leer SOLO los parámetros /checkout/prod/*, descifrarlos y escribir logs.
+# Rol de ejecución: leer SOLO los parámetros /prod/*, descifrarlos y escribir logs.
 resource "aws_iam_role" "execution" {
   name               = "${var.name}-ecs-execution-role"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
