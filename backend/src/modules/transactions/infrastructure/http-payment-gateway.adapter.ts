@@ -4,21 +4,50 @@ import { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../../../shared/config/configuration';
 import { safeEqual } from '../../../shared/security/safe-compare';
 import type {
+  ChargeCardTokenCommand,
   GatewayTransactionView,
   PaymentGatewayPort,
   WebhookSignatureHeaders,
 } from '../application/ports/payment-gateway.port';
 
+const transactionDataSchema = z.object({
+  id: z.union([z.string(), z.number()]).transform(String),
+  status: z.string(),
+  reference: z.string().nullable().optional(),
+  amount_in_cents: z.number().nullable().optional(),
+  currency: z.string().nullable().optional(),
+  status_message: z.string().nullable().optional(),
+  payment_method: z
+    .object({
+      extra: z
+        .object({
+          brand: z.string().nullable().optional(),
+          last_four: z.string().nullable().optional(),
+        })
+        .partial()
+        .optional(),
+    })
+    .partial()
+    .optional(),
+});
+
 const gatewayTransactionSchema = z.object({
+  data: transactionDataSchema,
+});
+
+const transactionListSchema = z.object({
+  data: z.array(transactionDataSchema),
+});
+
+const merchantSchema = z.object({
   data: z.object({
-    id: z.union([z.string(), z.number()]).transform(String),
-    status: z.string(),
-    reference: z.string().nullable().optional(),
-    amount_in_cents: z.number().nullable().optional(),
-    currency: z.string().nullable().optional(),
-    status_message: z.string().nullable().optional(),
+    presigned_acceptance: z.object({
+      acceptance_token: z.string().min(1),
+    }),
   }),
 });
+
+const TERMINAL_STATUSES = ['APPROVED', 'DECLINED', 'ERROR', 'VOIDED'];
 
 type FetchLike = typeof fetch;
 
@@ -32,14 +61,18 @@ interface RequestOptions {
 /**
  * Adaptador HTTP de la pasarela de pagos (sandbox).
  *
- * El cobro con tarjeta lo realiza el **widget** de la pasarela en el navegador; este adaptador
- * se encarga de lo que debe vivir en el servidor:
- * - Consultar y verificar la transacción por su id (`GET /transactions/{id}`).
- * - Anular un cobro aprobado (`POST /transactions/{id}/void`).
- * - Verificar el checksum de webhooks: HMAC-SHA256(eventId + timestamp).
+ * Flujo directo con tarjeta tokenizada en el navegador (el backend nunca ve PAN/CVC):
+ * 1. `GET /transactions?reference=…` (llave privada) → reintento idempotente.
+ * 2. `GET /merchants/{public_key}` → acceptance_token del comercio (se cachea).
+ * 3. `POST /transactions` (llave privada) con la firma de integridad, el token de tarjeta y los
+ *    datos del cliente → transacción en la pasarela.
+ * 4. Si la transacción queda PENDING, `GET /transactions/{id}` hasta estado terminal.
  *
- * Autenticación: `Authorization: Bearer <llave pública>`; si la pasarela responde 401/403 en la
- * consulta se reintenta con la llave privada. Timeout por intento y 3 reintentos con backoff.
+ * La marca y los últimos 4 dígitos se toman de la respuesta de la pasarela
+ * (`payment_method.extra`), nunca del navegador.
+ *
+ * También consulta y verifica transacciones, anula cobros aprobados y verifica el checksum de
+ * webhooks: HMAC-SHA256(eventId + timestamp). Timeout por intento y 3 reintentos con backoff.
  */
 @Injectable()
 export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
@@ -47,6 +80,10 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
   /** Milisegundos base del backoff; las pruebas lo ponen en 0. */
   protected retryBaseDelayMs = 200;
   protected readonly maxAttempts = 3;
+  /** Espera base entre consultas de estado mientras la transacción no es terminal. */
+  protected pollDelayMs = 1500;
+  protected readonly maxPollAttempts = 10;
+  private acceptanceToken: string | null = null;
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}
 
@@ -66,20 +103,20 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
         bearer: this.config.PAYMENT_GATEWAY_PRIVATE_KEY,
       });
     }
+    return this.parseTransaction(payload);
+  }
 
-    const parsed = gatewayTransactionSchema.safeParse(payload);
-    if (!parsed.success) {
-      throw new Error('Respuesta inválida de la pasarela de pagos');
+  async chargeWithToken(command: ChargeCardTokenCommand): Promise<GatewayTransactionView> {
+    // Reintento idempotente: si ya existe una transacción en la pasarela con nuestra referencia
+    // (p. ej. un intento anterior quedó PENDING), se reconcilia esa en vez de cobrar de nuevo.
+    const existing = await this.findTransactionByReference(command.reference);
+    if (existing) {
+      return this.pollUntilTerminal(existing);
     }
-    const data = parsed.data.data;
-    return {
-      id: data.id,
-      status: data.status,
-      reference: data.reference ?? null,
-      amountCents: data.amount_in_cents ?? null,
-      currency: data.currency ?? null,
-      statusMessage: data.status_message ?? null,
-    };
+
+    const acceptanceToken = await this.getAcceptanceToken();
+    const created = await this.createGatewayTransaction(command, acceptanceToken);
+    return this.pollUntilTerminal(created);
   }
 
   async void(gatewayTransactionId: string, reference: string): Promise<void> {
@@ -87,6 +124,7 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
       `/transactions/${encodeURIComponent(gatewayTransactionId)}/void`,
       {
         method: 'POST',
+        bearer: this.config.PAYMENT_GATEWAY_PRIVATE_KEY,
         body: { reference },
       },
     );
@@ -105,6 +143,101 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
       .update(`${eventId}${timestamp}`, 'utf8')
       .digest('hex');
     return safeEqual(checksum.trim().toLowerCase(), expected);
+  }
+
+  private async getAcceptanceToken(): Promise<string> {
+    if (this.acceptanceToken) {
+      return this.acceptanceToken;
+    }
+    const payload = await this.requestWithRetries(
+      `/merchants/${encodeURIComponent(this.config.PAYMENT_GATEWAY_PUBLIC_KEY)}`,
+      { method: 'GET' },
+    );
+    const parsed = merchantSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new Error('Respuesta inválida de la pasarela de pagos (acceptance_token)');
+    }
+    this.acceptanceToken = parsed.data.data.presigned_acceptance.acceptance_token;
+    return this.acceptanceToken;
+  }
+
+  private async createGatewayTransaction(
+    command: ChargeCardTokenCommand,
+    acceptanceToken: string,
+  ): Promise<GatewayTransactionView> {
+    const payload = await this.requestWithRetries('/transactions', {
+      method: 'POST',
+      bearer: this.config.PAYMENT_GATEWAY_PRIVATE_KEY,
+      body: {
+        amount_in_cents: command.amountCents,
+        currency: command.currency,
+        signature: command.signatureIntegrity,
+        customer_email: command.customer.email,
+        reference: command.reference,
+        payment_method: { type: 'CARD', token: command.cardToken, installments: 1 },
+        acceptance_token: acceptanceToken,
+        customer_data: {
+          full_name: command.customer.fullName,
+          ...(command.customer.phone ? { phone_number: command.customer.phone } : {}),
+        },
+      },
+    });
+    return this.parseTransaction(payload);
+  }
+
+  private async pollUntilTerminal(
+    initial: GatewayTransactionView,
+  ): Promise<GatewayTransactionView> {
+    let view = initial;
+    for (let attempt = 0; attempt < this.maxPollAttempts; attempt += 1) {
+      if (TERMINAL_STATUSES.includes(view.status.toUpperCase())) {
+        break;
+      }
+      await this.sleep(this.pollDelayMs);
+      const polled = await this.getTransaction(view.id);
+      view = {
+        ...polled,
+        cardBrand: view.cardBrand ?? polled.cardBrand,
+        cardLast4: view.cardLast4 ?? polled.cardLast4,
+      };
+    }
+    return view;
+  }
+
+  private async findTransactionByReference(
+    reference: string,
+  ): Promise<GatewayTransactionView | null> {
+    const payload = await this.requestWithRetries(
+      `/transactions?reference=${encodeURIComponent(reference)}`,
+      { method: 'GET', bearer: this.config.PAYMENT_GATEWAY_PRIVATE_KEY },
+    );
+    const parsed = transactionListSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new Error('Respuesta inválida de la pasarela de pagos (consulta por referencia)');
+    }
+    const item = parsed.data.data.find((transaction) => transaction.reference === reference);
+    return item ? this.toView(item) : null;
+  }
+
+  private parseTransaction(payload: unknown): GatewayTransactionView {
+    const parsed = gatewayTransactionSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new Error('Respuesta inválida de la pasarela de pagos');
+    }
+    return this.toView(parsed.data.data);
+  }
+
+  private toView(data: z.infer<typeof transactionDataSchema>): GatewayTransactionView {
+    return {
+      id: data.id,
+      status: data.status,
+      reference: data.reference ?? null,
+      amountCents: data.amount_in_cents ?? null,
+      currency: data.currency ?? null,
+      statusMessage: data.status_message ?? null,
+      cardBrand: data.payment_method?.extra?.brand ?? null,
+      cardLast4: data.payment_method?.extra?.last_four ?? null,
+    };
   }
 
   private async requestWithRetries(path: string, options: RequestOptions): Promise<unknown> {

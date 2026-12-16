@@ -120,6 +120,15 @@ describe('PrismaProductRepository', () => {
 });
 
 describe('PrismaCustomerRepository', () => {
+  it('findById devuelve null o el cliente', async () => {
+    const prisma = prismaMock();
+    const repo = new PrismaCustomerRepository(prisma as unknown as PrismaService);
+    (prisma.customer.findUnique as AnyMock).mockResolvedValueOnce(null);
+    await expect(repo.findById('c1')).resolves.toBeNull();
+    (prisma.customer.findUnique as AnyMock).mockResolvedValueOnce(customerRow);
+    await expect(repo.findById('c1')).resolves.toMatchObject({ id: 'c1', email: 'ana@correo.com' });
+  });
+
   it('findByEmail devuelve null o el cliente', async () => {
     const prisma = prismaMock();
     const repo = new PrismaCustomerRepository(prisma as unknown as PrismaService);

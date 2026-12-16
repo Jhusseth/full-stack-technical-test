@@ -3,7 +3,7 @@
   "info": {
     "title": "Checkout Platform API",
     "version": "1.0.0",
-    "description": "API de checkout con tarjeta para carrito multi-producto. El cobro con tarjeta se realiza en el widget de la pasarela; el backend verifica el resultado y los webhooks. Importes en centavos. Errores como ProblemDetail (RFC 9457)."
+    "description": "API de checkout con tarjeta para carrito multi-producto. La tarjeta se tokeniza en el navegador con la llave pública (GET /gateway/config); el backend recibe solo el token, crea la transacción en la pasarela con la llave privada, aplica stock/entrega/estado y verifica los webhooks. Importes en centavos. Errores como ProblemDetail (RFC 9457)."
   },
   "servers": [
     {
@@ -133,7 +133,7 @@
         "tags": [
           "transactions"
         ],
-        "summary": "Crea una transacción PENDING con las líneas del carrito, recalcula importes y devuelve la configuración firmada del widget de pago",
+        "summary": "Crea una transacción PENDING con las líneas del carrito y recalcula los importes en el servidor",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -191,7 +191,7 @@
             "$ref": "#/components/responses/Problem"
           }
         },
-        "description": "La respuesta incluye widget con la URL del script, la llave pública, la moneda, el monto, la referencia y la firma de integridad calculada en el servidor."
+        "description": "Recalcula los importes desde la base de datos y crea la transacción y la entrega en estado PENDING. El pago se completa después con POST /transactions/{id}/pay."
       }
     },
     "/transactions/{id}": {
@@ -402,8 +402,8 @@
         "tags": [
           "transactions"
         ],
-        "summary": "Verifica en la pasarela el pago hecho en el widget y aplica el resultado (stock/entrega/estado)",
-        "description": "No confía en el estado que reporta el navegador: consulta la transacción en la pasarela por su id y comprueba que referencia, monto y moneda coincidan antes de aprobar, rechazar o compensar.",
+        "summary": "Re-verifica en la pasarela una transacción por su id y aplica el resultado (conciliación)",
+        "description": "Consulta la transacción en la pasarela por su id y comprueba que referencia, monto y moneda coincidan antes de aprobar, rechazar o compensar. Útil para conciliación.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -440,6 +440,81 @@
             "$ref": "#/components/responses/Problem"
           },
           "502": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/transactions/{id}/pay": {
+      "post": {
+        "tags": [
+          "transactions"
+        ],
+        "summary": "Paga la transacción PENDING con un token de tarjeta llamando directamente al API de la pasarela",
+        "description": "Recibe únicamente el token de tarjeta generado en el navegador con la llave pública (GET /gateway/config → POST /tokens/cards de la pasarela). El backend nunca ve PAN/CVC: valida el formato del token, comprueba si ya existe una transacción con la referencia (reintento idempotente), crea la transacción en la pasarela con la llave privada y la firma de integridad, y aplica el resultado: verifica referencia/monto/moneda, descuenta stock de forma atómica, asigna la entrega y actualiza el estado.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayWithCard"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Transacción con el resultado del pago (APPROVED, DECLINED, ERROR, VOIDED o PENDING si la pasarela no resolvió a tiempo)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transaction"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/gateway/config": {
+      "get": {
+        "tags": [
+          "gateway"
+        ],
+        "summary": "Configuración pública de tokenización",
+        "description": "Devuelve la URL de tokenización de la pasarela y la llave pública del ambiente para que el navegador tokenice la tarjeta directamente. Nunca expone llaves privadas ni secretos de integridad/eventos.",
+        "responses": {
+          "200": {
+            "description": "Configuración pública (sin secretos)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayConfig"
+                }
+              }
+            }
+          },
+          "429": {
             "$ref": "#/components/responses/Problem"
           }
         }
@@ -714,9 +789,6 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
-          },
-          "widget": {
-            "$ref": "#/components/schemas/PaymentWidgetConfig"
           }
         }
       },
@@ -814,39 +886,39 @@
             "type": "string",
             "minLength": 3,
             "maxLength": 64,
-            "description": "Id de la transacción en la pasarela (lo entrega el widget al finalizar)"
+            "description": "Id de la transacción en la pasarela con el que se verifica el pago"
           }
         }
       },
-      "PaymentWidgetConfig": {
+      "PayWithCard": {
         "type": "object",
-        "nullable": true,
-        "description": "Solo presente mientras la transacción está PENDING. No contiene secretos: la firma de integridad se calcula en el servidor.",
+        "required": [
+          "cardToken"
+        ],
         "properties": {
-          "scriptUrl": {
+          "cardToken": {
             "type": "string",
-            "example": "https://checkout.sandbox.example.invalid/widget.js"
+            "pattern": "^tok_[A-Za-z0-9_]{4,251}$",
+            "example": "tok_test_1234567890abcdef",
+            "description": "Token de tarjeta generado en el navegador con la llave pública de la pasarela"
+          }
+        }
+      },
+      "GatewayConfig": {
+        "type": "object",
+        "required": [
+          "tokenizeUrl",
+          "publicKey"
+        ],
+        "properties": {
+          "tokenizeUrl": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://sandbox.wompi.co/v1/tokens/cards"
           },
           "publicKey": {
             "type": "string",
             "example": "pub_test_placeholder"
-          },
-          "currency": {
-            "type": "string",
-            "example": "COP"
-          },
-          "amountInCents": {
-            "type": "integer",
-            "example": 26800000
-          },
-          "reference": {
-            "type": "string",
-            "example": "CHK-20261215-000001"
-          },
-          "signatureIntegrity": {
-            "type": "string",
-            "description": "SHA-256(reference + amountInCents + currency + integritySecret), calculada en el backend",
-            "example": "37c8407747e595535433ef8f6a811d853cd943046624a0ec04662b17bbf33bf5"
           }
         }
       }

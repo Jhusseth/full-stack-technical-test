@@ -36,10 +36,6 @@ variable "gateway_base_url" {
   type = string
 }
 
-variable "gateway_widget_url" {
-  type        = string
-  description = "URL del script widget.js de la pasarela"
-}
 
 variable "gateway_public_key" {
   type = string
@@ -174,7 +170,6 @@ locals {
     { name = "TRUST_PROXY", value = "1" },
     { name = "LOG_LEVEL", value = "info" },
     { name = "PAYMENT_GATEWAY_BASE_URL", value = var.gateway_base_url },
-    { name = "PAYMENT_GATEWAY_WIDGET_URL", value = var.gateway_widget_url },
     { name = "PAYMENT_GATEWAY_PUBLIC_KEY", value = var.gateway_public_key },
   ]
 

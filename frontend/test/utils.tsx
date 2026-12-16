@@ -65,19 +65,34 @@ export function aTransaction(overrides: Record<string, unknown> = {}) {
     cardLast4: null,
     failureReason: null,
     createdAt: '2026-12-15T10:00:00.000Z',
-    widget: null,
     ...overrides,
   };
 }
 
-export function aWidgetConfig(overrides: Record<string, unknown> = {}) {
+/** Tarjeta VISA de prueba con estructura válida (Luhn, vencimiento futuro, CVC). */
+export const validCardInput = {
+  number: '4242 4242 4242 4242',
+  expMonth: '12',
+  expYear: '2035',
+  cvc: '123',
+  cardHolder: 'Ana Pérez',
+};
+
+export const normalizedCardInput = {
+  number: '4242424242424242',
+  expMonth: '12',
+  expYear: '2035',
+  cvc: '123',
+  cardHolder: 'Ana Pérez',
+};
+
+export const validCardToken = 'tok_test_1234567890abcdef';
+
+export function aTokenizedCard(overrides: Record<string, unknown> = {}) {
   return {
-    scriptUrl: 'https://checkout.test.local/widget.js',
-    publicKey: 'pub_test_placeholder',
-    currency: 'COP',
-    amountInCents: 26_800_000,
-    reference: 'CHK-20261215-000001',
-    signatureIntegrity: 'firma-de-integridad',
+    token: validCardToken,
+    brand: 'VISA',
+    last4: '4242',
     ...overrides,
   };
 }

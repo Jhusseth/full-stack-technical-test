@@ -37,7 +37,6 @@ module "parameters" {
   origin_secret            = var.origin_secret
   gateway_public_key       = var.gateway_public_key
   gateway_base_url         = var.gateway_base_url
-  gateway_widget_url       = var.gateway_widget_url
   tags                     = local.tags
 }
 
@@ -146,7 +145,6 @@ module "ecs" {
   api_log_group_name    = module.observability.api_log_group_name
   parameter_arns        = module.parameters.arns
   gateway_base_url      = var.gateway_base_url
-  gateway_widget_url    = var.gateway_widget_url
   gateway_public_key    = var.gateway_public_key
   tags                  = local.tags
 }

@@ -3,11 +3,17 @@ import type { PaymentPort } from '../application/ports/payment.port';
 import { LoadCatalogUseCase } from '../application/usecases/load-catalog.use-case';
 import { RecoverCheckoutUseCase } from '../application/usecases/recover-checkout.use-case';
 import { StartCheckoutUseCase } from '../application/usecases/start-checkout.use-case';
-import { aProduct, aTransaction, aWidgetConfig } from '../../test/utils';
+import {
+  aProduct,
+  aTokenizedCard,
+  aTransaction,
+  normalizedCardInput,
+  validCardToken,
+} from '../../test/utils';
 import { ApiError, apiRequest, createRequestId, toProblem } from './http/api-client';
 import { HttpCatalogAdapter } from './http/http-catalog.adapter';
+import { TokenizeCardAdapter } from './gateway/tokenize-card.adapter';
 import { HttpPaymentAdapter } from './http/http-payment.adapter';
-import { WidgetPaymentAdapter, loadWidgetScript } from './gateway/widget-payment.adapter';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -126,7 +132,7 @@ describe('adaptadores HTTP', () => {
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/products/id%20con%20espacio');
   });
 
-  it('HttpPaymentAdapter usa los endpoints correctos (crear, confirmar y consultar)', async () => {
+  it('HttpPaymentAdapter usa los endpoints correctos (crear, pagar con tarjeta y consultar)', async () => {
     const fetchMock = jest.fn().mockResolvedValue(jsonResponse(200, aTransaction()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const adapter = new HttpPaymentAdapter();
@@ -141,12 +147,12 @@ describe('adaptadores HTTP', () => {
     expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe('idem-12345678');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(input);
 
-    await adapter.confirmPayment('t1', 'gw-123');
-    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/transactions/t1/confirm');
+    await adapter.payWithCard('t1', validCardToken);
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/transactions/t1/pay');
     expect(fetchMock.mock.calls[1][1].method).toBe('POST');
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ gatewayTransactionId: 'gw-123' });
-    // El frontend nunca envía estados ni tokens de tarjeta: solo el id de la pasarela
-    expect(fetchMock.mock.calls[1][1].body).not.toContain('status');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ cardToken: validCardToken });
+    // El backend solo recibe el token: nunca PAN, CVC ni vencimiento
+    expect(fetchMock.mock.calls[1][1].body).not.toMatch(/4242424242424242|"cvc"|expMonth|expYear/);
 
     await adapter.getTransaction('t1');
     expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/transactions/t1');
@@ -157,7 +163,7 @@ describe('adaptadores HTTP', () => {
 describe('casos de uso de la aplicación', () => {
   const paymentsMock = (): jest.Mocked<PaymentPort> => ({
     createTransaction: jest.fn().mockResolvedValue(aTransaction()),
-    confirmPayment: jest.fn().mockResolvedValue(aTransaction()),
+    payWithCard: jest.fn().mockResolvedValue(aTransaction()),
     getTransaction: jest.fn().mockResolvedValue(aTransaction({ id: 't1' })),
   });
 
@@ -190,116 +196,128 @@ describe('casos de uso de la aplicación', () => {
   });
 });
 
-describe('WidgetPaymentAdapter', () => {
-  const config = aWidgetConfig();
-
+describe('TokenizeCardAdapter (tokenización directa en el navegador)', () => {
+  const originalFetch = globalThis.fetch;
   afterEach(() => {
-    delete (window as unknown as { WidgetCheckout?: unknown }).WidgetCheckout;
-    document.head.innerHTML = '';
+    globalThis.fetch = originalFetch;
+    jest.restoreAllMocks();
   });
 
-  it('carga el script, abre el widget con la configuración firmada y devuelve la transacción de la pasarela', async () => {
-    const loader = jest.fn().mockResolvedValue(undefined);
-    const open = jest.fn((callback: (result: unknown) => void) =>
-      callback({ transaction: { id: 'gw-99', status: 'APPROVED' } }),
-    );
-    const ctor = jest.fn().mockImplementation(() => ({ open }));
-    (window as unknown as { WidgetCheckout: unknown }).WidgetCheckout = ctor;
-
-    const adapter = new WidgetPaymentAdapter(loader);
-    const result = await adapter.open(config);
-
-    expect(result).toEqual({ gatewayTransactionId: 'gw-99', status: 'APPROVED' });
-    expect(loader).toHaveBeenCalledWith('https://checkout.test.local/widget.js');
-    expect(ctor).toHaveBeenCalledWith({
-      currency: 'COP',
-      amountInCents: 26_800_000,
-      reference: 'CHK-20261215-000001',
-      publicKey: 'pub_test_placeholder',
-      signature: { integrity: 'firma-de-integridad' },
-    });
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
-  it('devuelve null si el usuario cierra el widget sin completar el pago', async () => {
-    const ctor = jest.fn().mockImplementation(() => ({
-      open: (callback: (result: unknown) => void) => callback({}),
-    }));
-    (window as unknown as { WidgetCheckout: unknown }).WidgetCheckout = ctor;
-    const adapter = new WidgetPaymentAdapter(jest.fn().mockResolvedValue(undefined));
-    await expect(adapter.open(config)).resolves.toBeNull();
-
-    (window as unknown as { WidgetCheckout: unknown }).WidgetCheckout = jest
+  function gatewayResponses() {
+    return jest
       .fn()
-      .mockImplementation(() => ({
-        open: (callback: (result: unknown) => void) =>
-          callback({ transaction: { status: 'APPROVED' } }),
-      }));
-    await expect(adapter.open(config)).resolves.toBeNull();
-  });
-
-  it('usa PENDING como estado por defecto y convierte ids numéricos a string', async () => {
-    (window as unknown as { WidgetCheckout: unknown }).WidgetCheckout = jest
-      .fn()
-      .mockImplementation(() => ({
-        open: (callback: (result: unknown) => void) => callback({ transaction: { id: 12345 } }),
-      }));
-    const adapter = new WidgetPaymentAdapter(jest.fn().mockResolvedValue(undefined));
-    await expect(adapter.open(config)).resolves.toEqual({
-      gatewayTransactionId: '12345',
-      status: 'PENDING',
-    });
-  });
-
-  it('falla con ApiError claro si el widget no está disponible tras cargar el script', async () => {
-    const adapter = new WidgetPaymentAdapter(jest.fn().mockResolvedValue(undefined));
-    await expect(adapter.open(config)).rejects.toMatchObject({
-      problem: { title: 'No pudimos abrir la pasarela de pago' },
-    });
-  });
-
-  it('propaga el error del loader si el script de la pasarela no carga', async () => {
-    const adapter = new WidgetPaymentAdapter(
-      jest.fn().mockRejectedValue(
-        new ApiError({
-          type: 't',
-          title: 'No pudimos cargar la pasarela de pago',
-          status: 0,
-          detail: 'x',
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          tokenizeUrl: 'https://gateway.test.local/v1/tokens/cards',
+          publicKey: 'pub_test_123',
         }),
-      ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(201, {
+          data: { id: validCardToken, brand: 'VISA', last_four: '4242' },
+        }),
+      );
+  }
+
+  it('obtiene la config pública, cachea la llamada y tokeniza con la llave pública', async () => {
+    const fetchMock = gatewayResponses();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const adapter = new TokenizeCardAdapter();
+
+    const result = await adapter.tokenize(normalizedCardInput);
+    expect(result).toEqual(aTokenizedCard());
+    // La config se pide a nuestro backend (ruta relativa, apiRequest) y se cachea
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/gateway/config');
+    // La tokenización va directa a la pasarela con llave pública y año de 2 dígitos
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe('https://gateway.test.local/v1/tokens/cards');
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer pub_test_123');
+    expect(JSON.parse(init.body)).toEqual({
+      number: '4242424242424242',
+      exp_month: '12',
+      exp_year: '35',
+      cvc: '123',
+      card_holder: 'Ana Pérez',
+    });
+
+    // Segunda tokenización: reutiliza la config cacheada
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(201, { data: { id: 'tok_test_otro123456', brand: null, last_four: null } }),
     );
-    await expect(adapter.open(config)).rejects.toMatchObject({
-      problem: { title: 'No pudimos cargar la pasarela de pago' },
+    const second = await adapter.tokenize({ ...normalizedCardInput, number: '5555555555554444' });
+    expect(second).toEqual({ token: 'tok_test_otro123456', brand: null, last4: null });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('mapea errores de la pasarela a ProblemDetail sin exponer la tarjeta', async () => {
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          tokenizeUrl: 'https://gateway.test.local/v1/tokens/cards',
+          publicKey: 'pub_test_123',
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(422, { error: { messages: { number: ['bad'] } } }))
+      .mockResolvedValueOnce(jsonResponse(429, {}))
+      .mockResolvedValueOnce(jsonResponse(503, {}))
+      .mockResolvedValueOnce(jsonResponse(201, { data: { id: 'no-es-token' } }))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => {
+          throw new Error('no json');
+        },
+      }) as unknown as typeof fetch;
+    const adapter = new TokenizeCardAdapter();
+
+    await expect(adapter.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { status: 400, title: 'No pudimos validar la tarjeta' },
+    });
+    await expect(adapter.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { status: 429, title: 'Demasiados intentos' },
+    });
+    await expect(adapter.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { status: 502, title: 'Pasarela no disponible' },
+    });
+    await expect(adapter.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { status: 502, title: 'Pasarela no disponible' },
+    });
+    await expect(adapter.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { status: 502, title: 'Pasarela no disponible' },
     });
   });
 
-  it('loadWidgetScript resuelve al instante si el widget ya está cargado en la página', async () => {
-    (window as unknown as { WidgetCheckout: unknown }).WidgetCheckout = jest.fn();
-    await expect(
-      loadWidgetScript('https://checkout.test.local/widget.js'),
-    ).resolves.toBeUndefined();
-    expect(document.head.querySelectorAll('script')).toHaveLength(0);
-  });
+  it('si falla la red o la config pública devuelve errores claros y no cachea el fallo', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          tokenizeUrl: 'https://gateway.test.local/v1/tokens/cards',
+          publicKey: 'pub_test_123',
+        }),
+      )
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const adapter = new TokenizeCardAdapter();
 
-  it('loadWidgetScript inyecta el script una sola vez y resuelve con su evento load', async () => {
-    const first = loadWidgetScript('https://checkout.test.local/widget.js');
-    const second = loadWidgetScript('https://checkout.test.local/widget.js');
-    const scripts = document.head.querySelectorAll<HTMLScriptElement>('script');
-    expect(scripts).toHaveLength(1);
-    expect(scripts[0]!.src).toBe('https://checkout.test.local/widget.js');
-    expect(scripts[0]!.async).toBe(true);
-    expect(scripts[0]!.getAttribute('data-payment-widget-script')).toBe('true');
-    scripts[0]!.dispatchEvent(new Event('load'));
-    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
-  });
+    await expect(adapter.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { title: 'Sin conexión' },
+    });
+    // Reintento: vuelve a pedir la config (no se cacheó el error) y falla al tokenizar
+    await expect(adapter.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { status: 502, title: 'Pasarela no disponible' },
+    });
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/gateway/config');
 
-  it('loadWidgetScript rechaza con ApiError si el script falla al cargar', async () => {
-    const promise = loadWidgetScript('https://checkout.test.local/widget.js');
-    const script = document.head.querySelector<HTMLScriptElement>('script')!;
-    script.dispatchEvent(new Event('error'));
-    await expect(promise).rejects.toMatchObject({
-      problem: { title: 'No pudimos cargar la pasarela de pago' },
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValue(jsonResponse(200, { tokenizeUrl: 'x' })) as unknown as typeof fetch;
+    const badConfig = new TokenizeCardAdapter();
+    await expect(badConfig.tokenize(normalizedCardInput)).rejects.toMatchObject({
+      problem: { title: 'Configuración de pago no disponible' },
     });
   });
 });

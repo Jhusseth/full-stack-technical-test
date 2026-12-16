@@ -5,6 +5,7 @@ import type {
   PaymentGatewayPort,
 } from './application/ports/payment-gateway.port';
 import type { TransactionRepositoryPort } from './application/ports/transaction.repository.port';
+import { ApplyGatewayResultService } from './application/services/apply-gateway-result.service';
 import { ConfirmPaymentUseCase } from './application/use-cases/confirm-payment.use-case';
 import type { Transaction, TransactionStatus } from './domain/transaction';
 
@@ -52,12 +53,14 @@ function setup(
 
   const gateway = {
     getTransaction: jest.fn(options.getTransaction ?? (async () => options.view ?? gatewayView())),
+    chargeWithToken: jest.fn(),
     void: jest.fn(options.voidImpl ?? (async () => undefined)),
     verifyWebhookSignature: jest.fn(),
   } as unknown as jest.Mocked<PaymentGatewayPort>;
 
   const metrics = new MetricsService();
-  const useCase = new ConfirmPaymentUseCase(transactions, gateway, metrics);
+  const applyResult = new ApplyGatewayResultService(transactions, gateway, metrics);
+  const useCase = new ConfirmPaymentUseCase(transactions, gateway, applyResult, metrics);
   return { useCase, transactions, gateway, metrics };
 }
 

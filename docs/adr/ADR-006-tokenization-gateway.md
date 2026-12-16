@@ -1,6 +1,6 @@
 # ADR-006 — Pago con el widget de la pasarela y adaptador de pasarela de pagos
 
-- Estado: aceptado (sustituye la tokenización en el navegador descrita en la v1 de este ADR)
+- Estado: **sustituido por [ADR-007](ADR-007-direct-card-api.md)** (pago directo con tarjeta vía API de la pasarela)
 - Fecha: 2026-12-15
 
 ## Contexto

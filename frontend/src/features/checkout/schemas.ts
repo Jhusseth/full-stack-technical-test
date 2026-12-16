@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { luhnValid, onlyDigits } from '../../domain/card';
 
 /** Paso 1 — Datos de contacto. */
 export const contactSchema = z.object({
@@ -65,4 +66,70 @@ export const deliveryDefaults: DeliveryValues = {
   department: '',
   postalCode: '',
   notes: '',
+};
+
+/** Comprueba que la fecha de vencimiento (MM/AA o MM/AAAA) no esté en el pasado. */
+export function isExpiryInFuture(month: string, year: string, now: Date = new Date()): boolean {
+  const monthNumber = Number(onlyDigits(month));
+  const yearDigits = onlyDigits(year);
+  const fullYear = yearDigits.length === 2 ? 2000 + Number(yearDigits) : Number(yearDigits);
+  if (monthNumber < 1 || monthNumber > 12 || !Number.isInteger(fullYear)) {
+    return false;
+  }
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  return fullYear > currentYear || (fullYear === currentYear && monthNumber >= currentMonth);
+}
+
+/** Paso 3 — Datos de la tarjeta (estructura real, datos de prueba/sandbox). */
+export const cardSchema = z
+  .object({
+    cardHolder: z
+      .string()
+      .trim()
+      .min(2, 'El nombre del titular debe tener entre 2 y 120 caracteres.')
+      .max(120, 'El nombre del titular debe tener entre 2 y 120 caracteres.'),
+    number: z.string().refine((value) => {
+      const digits = onlyDigits(value);
+      return digits.length >= 13 && digits.length <= 19 && luhnValid(digits);
+    }, 'Ingresa un número de tarjeta válido.'),
+    expMonth: z
+      .string()
+      .trim()
+      .refine(
+        (value) => /^\d{1,2}$/.test(value) && Number(value) >= 1 && Number(value) <= 12,
+        'Mes inválido (01-12).',
+      ),
+    expYear: z
+      .string()
+      .trim()
+      .refine((value) => /^\d{2}(\d{2})?$/.test(value), 'Año inválido (AA).'),
+    cvc: z
+      .string()
+      .trim()
+      .refine((value) => /^\d{3,4}$/.test(value), 'CVC inválido (3 o 4 dígitos).'),
+  })
+  .superRefine((values, ctx) => {
+    if (
+      /^\d{2}(\d{2})?$/.test(values.expYear) &&
+      /^\d{1,2}$/.test(values.expMonth) &&
+      String(Number(values.expMonth)).length <= 2 &&
+      !isExpiryInFuture(values.expMonth, values.expYear)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['expYear'],
+        message: 'La tarjeta está vencida.',
+      });
+    }
+  });
+
+export type CardValues = z.infer<typeof cardSchema>;
+
+export const cardDefaults: CardValues = {
+  cardHolder: '',
+  number: '',
+  expMonth: '',
+  expYear: '',
+  cvc: '',
 };

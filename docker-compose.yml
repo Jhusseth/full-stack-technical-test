@@ -35,7 +35,6 @@ services:
       ENABLE_DOCS: 'true'
       TRUST_PROXY: '1'
       PAYMENT_GATEWAY_BASE_URL: ${PAYMENT_GATEWAY_BASE_URL:?Define PAYMENT_GATEWAY_BASE_URL en .env (URL base /v1 del sandbox)}
-      PAYMENT_GATEWAY_WIDGET_URL: ${PAYMENT_GATEWAY_WIDGET_URL:?Define PAYMENT_GATEWAY_WIDGET_URL en .env (URL del widget.js de la pasarela)}
       PAYMENT_GATEWAY_PUBLIC_KEY: ${PAYMENT_GATEWAY_PUBLIC_KEY:?Define PAYMENT_GATEWAY_PUBLIC_KEY en .env}
       PAYMENT_GATEWAY_PRIVATE_KEY: ${PAYMENT_GATEWAY_PRIVATE_KEY:?Define PAYMENT_GATEWAY_PRIVATE_KEY en .env}
       PAYMENT_GATEWAY_INTEGRITY_SECRET: ${PAYMENT_GATEWAY_INTEGRITY_SECRET:?Define PAYMENT_GATEWAY_INTEGRITY_SECRET en .env}
@@ -50,9 +49,8 @@ services:
       retries: 10
       start_period: 20s
 
-  # SPA: recibe la config firmada del widget (URL del script, llave pública, monto, referencia y
-  # firma) en runtime en la respuesta de POST /api/v1/transactions; no necesita variables VITE_
-  # de la pasarela.
+  # SPA: los datos de tarjeta se envían a nuestro backend, que llama al API de la pasarela.
+  # No necesita variables VITE_ de pasarela.
   frontend:
     image: node:24-alpine
     container_name: checkout-frontend

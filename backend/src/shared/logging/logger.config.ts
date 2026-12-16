@@ -16,6 +16,9 @@ export const REDACT_PATHS = [
   'req.body.acceptanceToken',
   'req.body.customer.email',
   'req.body.customer.phone',
+  // Datos de tarjeta del pago directo: nunca deben aparecer en los logs.
+  'req.body.card',
+  'req.body.card.*',
 ];
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;

@@ -64,7 +64,7 @@ describe('App y CheckoutRecovery', () => {
     expect(recoverSpy).not.toHaveBeenCalled();
   });
 
-  it('recupera al cargar una transacción PENDING persistida: el modal se abre en el paso 3', async () => {
+  it('recupera al cargar una transacción PENDING persistida: el modal se abre en el paso 3 (tarjeta)', async () => {
     const store = makeTestStore();
     seedCheckout(store, 'PENDING');
     jest.spyOn(services, 'listProducts').mockResolvedValue([aProduct() as never]);
@@ -73,7 +73,7 @@ describe('App y CheckoutRecovery', () => {
       .mockResolvedValue(aTransaction({ status: 'PENDING' }) as never);
 
     renderWithStore(<App />, { route: '/products', store });
-    expect(await screen.findByRole('heading', { name: 'Resumen y pago' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Datos de la tarjeta' })).toBeInTheDocument();
     expect(recoverSpy).toHaveBeenCalledTimes(1);
     expect(recoverSpy).toHaveBeenCalledWith(UUID_TRANSACTION);
     expect(store.getState().checkout.step).toBe('CHECKOUT');

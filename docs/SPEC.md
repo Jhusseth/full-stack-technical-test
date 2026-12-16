@@ -1,5 +1,12 @@
 # SPEC.md — Checkout con tarjeta (FullStack Test)
 
+> **Nota (v5.0):** este documento describe la versión anterior basada en el widget/iframe.
+> El estado vigente del repositorio es el **pago directo con tarjeta con tokenización en el
+> navegador**: captura y validación en nuestra UI, tokenización directa contra la pasarela con la
+> llave pública (`GET /api/v1/gateway/config`), `POST /api/v1/transactions/{id}/pay` con
+> `{ cardToken }` y resumen en backdrop. Consulta [`README.md`](../README.md) y
+> [`docs/adr/ADR-007-direct-card-api.md`](adr/ADR-007-direct-card-api.md) como fuente de verdad.
+
 > Versión: 4.0 · Estado: **as-built** — describe lo que realmente está implementado en el repositorio
 > Base: enunciado "FullStack Development Test" (rev. 9/Oct/2025)
 > Entorno único: `prod` (sandbox de la pasarela, sin dinero real)

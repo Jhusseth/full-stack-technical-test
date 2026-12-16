@@ -5,7 +5,6 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
-  Inject,
   Param,
   ParseUUIDPipe,
   Post,
@@ -15,15 +14,14 @@ import {
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { APP_CONFIG, type AppConfig } from '../../../shared/config/configuration';
 import { unwrapResult } from '../../../shared/result/unwrap';
 import { ConfirmPaymentUseCase } from '../application/use-cases/confirm-payment.use-case';
 import { CreateTransactionUseCase } from '../application/use-cases/create-transaction.use-case';
 import { GetTransactionUseCase } from '../application/use-cases/get-transaction.use-case';
-import type { Transaction } from '../domain/transaction';
-import { buildWidgetConfig, type PaymentWidgetConfig } from '../domain/widget-config';
+import { PayWithCardUseCase } from '../application/use-cases/pay-with-card.use-case';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
+import { PayWithCardDto } from './dto/pay-with-card.dto';
 import { presentTransaction, type TransactionResponse } from './transaction.presenter';
 
 @ApiTags('transactions')
@@ -31,33 +29,17 @@ import { presentTransaction, type TransactionResponse } from './transaction.pres
 export class TransactionsController {
   constructor(
     private readonly createTransaction: CreateTransactionUseCase,
+    private readonly payWithCard: PayWithCardUseCase,
     private readonly confirmPayment: ConfirmPaymentUseCase,
     private readonly getTransaction: GetTransactionUseCase,
-    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
-
-  /** El widget de pago solo tiene sentido mientras la transacción está PENDING. */
-  private widgetFor(transaction: Transaction): PaymentWidgetConfig | null {
-    if (!transaction.isPayable()) {
-      return null;
-    }
-    return buildWidgetConfig(transaction, {
-      scriptUrl: this.config.PAYMENT_GATEWAY_WIDGET_URL,
-      publicKey: this.config.PAYMENT_GATEWAY_PUBLIC_KEY,
-      integritySecret: this.config.PAYMENT_GATEWAY_INTEGRITY_SECRET,
-    });
-  }
-
-  private present(transaction: Transaction): TransactionResponse {
-    return presentTransaction(transaction, this.widgetFor(transaction));
-  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Crea una transacción PENDING con las líneas del carrito, recalcula importes y devuelve la configuración del widget de pago',
+      'Crea una transacción PENDING con las líneas del carrito y recalcula los importes en el servidor',
   })
   @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'UUID de 8 a 64 caracteres' })
   @ApiResponse({ status: 201, description: 'Transacción creada (Location apunta al recurso)' })
@@ -82,7 +64,7 @@ export class TransactionsController {
     );
     response.status(result.replayed ? HttpStatus.OK : HttpStatus.CREATED);
     response.setHeader('Location', `/api/v1/transactions/${result.transaction.id}`);
-    return this.present(result.transaction);
+    return presentTransaction(result.transaction);
   }
 
   @Get(':id')
@@ -95,7 +77,35 @@ export class TransactionsController {
     @Req() request: Request,
   ): Promise<TransactionResponse> {
     const transaction = await unwrapResult(this.getTransaction.execute(id), request.originalUrl);
-    return this.present(transaction);
+    return presentTransaction(transaction);
+  }
+
+  @Post(':id/pay')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Paga la transacción PENDING con un token de tarjeta llamando directamente al API de la pasarela y aplica stock, entrega y estado',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Transacción con el resultado del pago' })
+  @ApiResponse({ status: 400, description: 'VALIDATION_FAILED (token de tarjeta inválido)' })
+  @ApiResponse({ status: 404, description: 'TRANSACTION_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'ALREADY_PROCESSED / GATEWAY_TRANSACTION_MISMATCH' })
+  @ApiResponse({ status: 502, description: 'GATEWAY_UNAVAILABLE (la transacción queda PENDING)' })
+  async pay(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: PayWithCardDto,
+    @Req() request: Request,
+  ): Promise<TransactionResponse> {
+    const transaction = await unwrapResult(
+      this.payWithCard.execute({
+        transactionId: id,
+        cardToken: dto.cardToken,
+      }),
+      request.originalUrl,
+    );
+    return presentTransaction(transaction);
   }
 
   @Post(':id/confirm')
@@ -103,7 +113,7 @@ export class TransactionsController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Verifica en la pasarela el pago hecho en el widget y aplica el resultado (stock/entrega/estado)',
+      'Re-verifica en la pasarela una transacción por su id y aplica el resultado (conciliación)',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Transacción con su estado verificado' })
@@ -123,6 +133,6 @@ export class TransactionsController {
       }),
       request.originalUrl,
     );
-    return this.present(transaction);
+    return presentTransaction(transaction);
   }
 }

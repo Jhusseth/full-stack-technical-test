@@ -182,7 +182,7 @@ export function LandingPage() {
         <div className="flex flex-col gap-5">
           <span className="inline-flex w-fit items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-sm font-semibold text-accent">
             <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
-            Pago seguro · entorno sandbox
+            Pago seguro
           </span>
           <h1
             id="hero-title"

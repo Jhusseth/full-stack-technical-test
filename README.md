@@ -1,11 +1,15 @@
 # Checkout Platform
 
 Tienda con **landing page**, catálogo con tabs (Inicio / Productos), **carrito multi-producto** y
-checkout con tarjeta mediante un **modal con stepper de 3 pasos** (Contacto → Entrega → Resumen y
-pago), donde el pago se completa en el **widget oficial de la pasarela** (iframe): la tarjeta
-nunca pasa por nuestra UI ni por nuestro backend. Pasarela en modo **sandbox** (sin dinero real). Monorepo con
-**React 19 + Vite** (frontend), **NestJS 11** (backend hexagonal + Railway Oriented Programming) e
-**infraestructura Terraform** en AWS (CloudFront + S3 + EC2 `t3.micro` con ECS en modo host + Caddy).
+checkout con tarjeta mediante un **modal con stepper de 3 pasos** (Contacto → Entrega → Tarjeta)
+y un **backdrop (Material Design)** con el resumen del pago (productos + cargo base + envío) y el
+botón «Pagar». La tarjeta se **tokeniza en el navegador** con la llave pública de la pasarela y
+al backend solo llega el token; el backend crea la transacción contra el API de la pasarela con
+la firma de integridad y la llave privada, y consulta el estado final. **El PAN/CVC nunca llega
+a nuestros servidores**, no se persiste ni se registra en logs. Pasarela en modo **sandbox** (sin
+dinero real). Monorepo con **React 19 + Vite** (frontend), **NestJS 11** (backend hexagonal +
+Railway Oriented Programming) e **infraestructura Terraform** en AWS (CloudFront + S3 + EC2
+`t3.micro` con ECS en modo host + Caddy).
 
 > Nomenclatura: el repositorio y el código no usan el nombre de la pasarela; se usan términos
 > como `PaymentGateway` / `payment-gateway`.
@@ -18,7 +22,10 @@ nunca pasa por nuestra UI ni por nuestro backend. Pasarela en modo **sandbox** (
 
 ```
 Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──► Modal checkout (stepper 3 pasos)
-                                                                    ① Contacto → ② Entrega → ③ Resumen y pago (abre el widget de la pasarela)
+                                                                    ① Contacto → ② Entrega → ③ Tarjeta
+                                                                              │
+                                                                              ▼
+                                                        Backdrop: Resumen y pago (Pagar)
                                                                               │
                                                                               ▼
                                               Resultado (/checkout/result) ──► Volver a la tienda (stock actualizado)
@@ -34,33 +41,48 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
 4. **CheckoutModal con stepper de 3 pasos:**
    - **① Contacto:** correo, nombre completo, teléfono (opcional).
    - **② Entrega:** dirección, ciudad, departamento, código postal, indicaciones.
-   - **③ Resumen y pago:** productos, cargo base, envío y total + botón "Pagar". Al pulsarlo se
-     crea la transacción `PENDING` y se abre el **widget de la pasarela** (iframe) donde el usuario
-     ingresa la tarjeta y completa el pago; al volver, el backend verifica la transacción en la
-     pasarela y aplica el resultado.
+   - **③ Tarjeta:** número (validación **Luhn** y detección de marca **VISA / MasterCard** con
+     logo), nombre del titular, mes, año (no vencido) y CVC (3–4 dígitos). Los datos de tarjeta
+     viven solo en memoria del componente: nunca se guardan en Redux ni en `localStorage`.
    - Cada paso valida antes de "Continuar"; "Atrás" conserva lo escrito; el stepper marca ✓ en
      los pasos completados y `aria-current="step"` en el actual.
-   - Mientras se confirma el pago se muestra un **backdrop bloqueante** con reintento idempotente
-     (si el usuario cierra el widget sin pagar o la pasarela falla).
-5. **Resultado (`/checkout/result`):** aprobado, rechazado, error, anulado o pendiente, con número
-   de transacción, productos, total y datos de entrega; botón "Volver a la tienda".
+5. **Backdrop de resumen y pago (Material Design):** muestra productos, **cargo base**, **envío**
+   y total con el botón **"Pagar"**. Al pulsarlo, el backdrop pasa a estado bloqueante
+   "Procesando tu pago…" y, si algo falla, ofrece **reintento idempotente** (misma transacción y
+   misma `Idempotency-Key`).
+6. **Resultado (`/checkout/result`):** aprobado, rechazado, error, anulado o pendiente, con número
+   de transacción, productos, total, marca/últimos 4 dígitos y datos de entrega; botón "Volver a
+   la tienda".
 
 **Secuencia al pulsar "Pagar":**
 
 1. `POST /api/v1/transactions` con las líneas del carrito → transacción `PENDING` + referencia
-   (`CHK-AAAAMMDD-NNNNNN`) **+ configuración firmada del widget** (`scriptUrl`, `publicKey`,
-   `currency`, `amountInCents`, `reference`, `signatureIntegrity` calculada en el servidor).
-2. El frontend abre el **widget de la pasarela** (`WidgetCheckout`): el usuario elige método de
-   pago y escribe la tarjeta **dentro del iframe de la pasarela** (nuestro código no ve el PAN).
-3. El widget devuelve el id de la transacción de la pasarela → `POST /api/v1/transactions/{id}/confirm`:
-   el backend **consulta la transacción en la pasarela y verifica** referencia, monto y moneda
-   (nunca confía en el navegador) y aplica `APPROVED` (descuenta stock de **todas** las líneas y
-   asigna entrega de forma atómica), `DECLINED`, `ERROR`, `VOIDED` (compensación si falta stock)
-   o deja `PENDING` para conciliar por webhook.
+   (`CHK-AAAAMMDD-NNNNNN`) + totales recalculados en el servidor.
+2. **Tokenización en el navegador:** el frontend obtiene la configuración pública
+   (`GET /api/v1/gateway/config` → `{ tokenizeUrl, publicKey }`) y llama directamente a
+   `POST {tokenizeUrl}` con la llave pública y los datos de la tarjeta → `{ id: "tok_…",
+   brand, last_four }`. El PAN/CVC **nunca se envían a nuestro backend ni se guardan**.
+3. `POST /api/v1/transactions/{id}/pay` con `{ cardToken }`:
+   - El backend valida el formato del token y **nunca ve la tarjeta**.
+   - `GET /v1/transactions?reference=…` (llave privada) → reintento idempotente si ya existe.
+   - `GET /v1/merchants/{publicKey}` → `acceptance_token` (cacheado).
+   - `POST /v1/transactions` (llave privada) con `reference`, `amount_in_cents`, `currency`,
+     firma de integridad `SHA-256(reference + amountInCents + currency + integritySecret)`,
+     `payment_method: { type: CARD, token, installments: 1 }`, `customer_data` y
+     `customer_email`.
+   - Si queda `PENDING`, `GET /v1/transactions/{id}` hasta estado terminal (con timeout → queda
+     `PENDING` y se concilia por webhook).
+   - La marca y los últimos 4 dígitos se toman de la respuesta de la pasarela
+     (`payment_method.extra`), nunca del navegador.
+4. El backend **verifica** referencia, monto y moneda reportados por la pasarela y aplica el
+   resultado de forma atómica: `APPROVED` descuenta stock de **todas** las líneas y asigna la
+   entrega; `DECLINED` / `ERROR` / `VOIDED` no tocan stock; si está aprobado pero falta stock se
+   compensa con `void` y queda `VOIDED`.
 
 **Incluye:** landing, catálogo con stock, carrito multi-producto, checkout guiado en 3 pasos,
-captura de tarjeta validada, resumen de cargos, pago, actualización atómica de stock, entrega y
-recuperación tras refresh.
+captura y validación de tarjeta con detección VISA/MasterCard, resumen de cargos en backdrop,
+pago directo contra el API de la pasarela, actualización atómica de stock, entrega y recuperación
+tras refresh.
 **Fuera de alcance:** creación de productos por API, pagos reales, reembolsos automáticos,
 multi-bodega, autenticación de usuarios, entornos adicionales.
 
@@ -73,7 +95,7 @@ multi-bodega, autenticación de usuarios, entornos adicionales.
 | Edge y cómputo | CloudFront + S3 privado (OAC) y EC2 `t3.micro` con ECS `networkMode: host` + Caddy |
 | Origen HTTP puerto 80 | **CloudFront → HTTP:80** con verificación de origen en dos capas (SG + `X-Origin-Verify`) |
 | Seguridad | Controles y cabeceras alineados a OWASP Top 10 2025 |
-| Pagos | Widget de la pasarela (iframe) + verificación server-side y webhooks (`PaymentGatewayPort`) |
+| Pagos | Tokenización en el navegador con llave pública + cobro con token vía API de la pasarela (`PaymentGatewayPort.chargeWithToken`) + verificación server-side y webhooks |
 | Consistencia | Idempotencia con `requestHash`, stock condicional atómico por línea del carrito y compensación `VOIDED` |
 
 **Por qué no hay ALB:** cuesta ~$10–11 en dos semanas y no aporta nada que CloudFront (TLS del
@@ -104,7 +126,7 @@ flowchart LR
     CADDY["Caddy :80<br/>403 sin X-Origin-Verify<br/>access log JSON"] -->|reverse_proxy 127.0.0.1:3000| API["Contenedor NestJS<br/>ECS networkMode host"]
   end
   API -->|"TLS (sslmode=require)"| PG["PostgreSQL<br/>Prisma Postgres"]
-  API -->|"HTTPS + firma SHA-256"| GW["Pasarela de pagos<br/>sandbox"]
+  API -->|"HTTPS + firma SHA-256"| GW["API de la pasarela<br/>sandbox"]
   GW -.->|"webhook HMAC-SHA256"| CF
   API --> CW["CloudWatch Logs / Alarmas → SNS"]
   CADDY --> CW
@@ -124,35 +146,40 @@ sequenceDiagram
   participant CF as CloudFront
   participant API as NestJS
   participant DB as PostgreSQL
-  participant W as Widget de la pasarela (iframe)
   participant GW as API de la pasarela
 
-  U->>SPA: Contacto (1) y Entrega (2) en el modal
-  U->>SPA: Paso 3: pulsa "Pagar"
+  U->>SPA: Contacto (1), Entrega (2) y Tarjeta (3) en el modal
+  U->>SPA: Backdrop Resumen → pulsa "Pagar"
   SPA->>CF: POST /api/v1/transactions (Idempotency-Key, items, contacto, entrega)
   CF->>API: + X-Origin-Verify
   API->>DB: ¿Idempotency-Key existe? (requestHash)
   API->>DB: Recalcula cargos y crea Transaction PENDING + Delivery
-  API-->>SPA: 201 (PENDING, reference, totales, widget: scriptUrl/publicKey/monto/firma)
-  SPA->>W: Abre WidgetCheckout({ currency, amountInCents, reference, publicKey, signature })
-  U->>W: Elige método y escribe la tarjeta (PAN/CVC solo dentro del iframe)
-  W->>GW: Tokeniza y crea/cobra la transacción (firma de integridad verificada por la pasarela)
-  W-->>SPA: callback con transaction.id y status (informativo)
-  SPA->>CF: POST /api/v1/transactions/{id}/confirm { gatewayTransactionId }
+  API-->>SPA: 201 (PENDING, reference, totales)
+  SPA->>CF: GET /api/v1/gateway/config
+  API-->>SPA: { tokenizeUrl, publicKey } (sin secretos)
+  SPA->>GW: POST {tokenizeUrl} (llave pública, PAN/CVC solo en el navegador)
+  GW-->>SPA: token de tarjeta (tok_…)
+  SPA->>CF: POST /api/v1/transactions/{id}/pay { cardToken }
   CF->>API: + X-Origin-Verify
-  API->>GW: GET /transactions/{gatewayId} (Bearer pública; fallback privada)
+  API->>API: Valida formato del token. Nunca ve PAN/CVC ni los persiste/loguea
+  API->>GW: GET /transactions?reference=… → ¿ya existe? (reintento idempotente)
+  API->>GW: GET /merchants/{publicKey} → acceptance_token (cache)
+  API->>GW: POST /transactions (llave privada + firma de integridad + token)
+  opt PENDING en la pasarela
+    API->>GW: GET /transactions/{id} (poll hasta estado terminal)
+  end
   API->>API: Verifica reference + amount_in_cents + currency contra nuestra transacción
   alt APPROVED y hay stock
-    API->>DB: $transaction: UPDATE stock condicional por línea + APPROVED + Delivery ASSIGNED + StockMovement
+    API->>DB: $transaction: UPDATE stock condicional por línea + APPROVED (cardBrand/cardLast4 de la pasarela) + Delivery ASSIGNED + StockMovement
     API-->>SPA: 200 APPROVED
   else APPROVED sin stock
-    API->>GW: void (compensación)
+    API->>GW: POST /transactions/{id}/void (compensación)
     API->>DB: VOIDED
     API-->>SPA: 200 VOIDED
   else DECLINED / ERROR / VOIDED
     API->>DB: estado final (sin tocar stock)
     API-->>SPA: 200 DECLINED / ERROR / VOIDED
-  else PENDING en la pasarela
+  else PENDING tras timeout de consulta
     API-->>SPA: 200 PENDING (se concilia por webhook)
   else Timeout / caída o datos no coinciden
     API-->>SPA: 502 GATEWAY_UNAVAILABLE / 409 GATEWAY_TRANSACTION_MISMATCH
@@ -207,15 +234,15 @@ erDiagram
     varchar reason }
 ```
 
-- **Carrito multi-producto:** `Transaction` ya no apunta a un solo producto; sus líneas viven en
+- **Carrito multi-producto:** `Transaction` no apunta a un solo producto; sus líneas viven en
   `TransactionItem` (nombre y precio congelados al crear la transacción). Los totales
   (`productAmountCents`, cargos y `totalCents`) se recalculan siempre en el servidor a partir de
   las líneas.
 - Importes en **centavos** (`BigInt` en Prisma, `number` en dominio/JSON). Moneda `COP`.
 - Restricciones `CHECK` (`priceCents > 0`, `stock >= 0`, `quantity > 0`, `totalCents > 0`) en la
   migración SQL inicial (`backend/prisma/migrations/20261215000000_init/migration.sql`).
-- Nunca se almacenan PAN, CVC ni fecha de vencimiento; solo `cardBrand` y `cardLast4` que devuelve
-  la pasarela.
+- **Nunca se almacenan PAN, CVC ni fecha de vencimiento**; solo `cardBrand` y `cardLast4` que
+  devuelve la pasarela al tokenizar (o se derivan de la tarjeta validada si no vienen).
 - Esquema completo: [`backend/prisma/schema.prisma`](backend/prisma/schema.prisma).
 
 ---
@@ -233,7 +260,9 @@ desactivada en producción salvo `ENABLE_DOCS=true`).
 | POST | `/customers` | Crear o actualizar cliente por correo | 201 / 200 | 400 |
 | POST | `/transactions` | Crea transacción `PENDING`, recalcula importes. Requiere `Idempotency-Key` | 201 + `Location` (200 en replay) | 400, 404, 409 |
 | GET | `/transactions/{id}` | Estado actual (recuperación tras refresh) | 200 | 400, 404 |
-| POST | `/transactions/{id}/confirm` | Verifica en la pasarela el pago hecho en el widget (`{ gatewayTransactionId }`) y aplica stock/entrega/estado | 200 | 400, 404, 409, 502 |
+| GET | `/gateway/config` | Config pública de tokenización: `{ tokenizeUrl, publicKey }` (sin secretos) | 200 | — |
+| POST | `/transactions/{id}/pay` | Recibe `{ cardToken }`, llama al API de la pasarela (transacción + consulta de estado) y aplica stock/entrega/estado | 200 | 400, 404, 409, 502 |
+| POST | `/transactions/{id}/confirm` | Re-verifica en la pasarela una transacción por su id (conciliación) | 200 | 400, 404, 409, 502 |
 | GET | `/transactions/{id}/delivery` | Entrega asignada | 200 | 400, 404 |
 | POST | `/webhooks/payment-gateway` | Eventos de la pasarela (firma HMAC-SHA256) | 200 | 401 |
 | GET | `/health/liveness`, `/health/readiness` | Salud para ECS y smoke tests | 200 | 503 |
@@ -244,10 +273,9 @@ desactivada en producción salvo `ENABLE_DOCS=true`).
 - Colección Postman: [`docs/postman/checkout.postman_collection.json`](docs/postman/checkout.postman_collection.json).
 - Cabeceras: `Idempotency-Key` (obligatoria en la creación), `X-Request-Id` (se reutiliza o
   genera y se devuelve), `X-Origin-Verify` (la añade CloudFront; Caddy y NestJS la exigen).
-- La respuesta de `POST /transactions` y `GET /transactions/{id}` (mientras está `PENDING`)
-  incluye `widget: { scriptUrl, publicKey, currency, amountInCents, reference, signatureIntegrity }`.
-  La firma es `SHA-256(reference + amountInCents + currency + integritySecret)` y se calcula
-  **siempre en el backend**; los secretos nunca llegan al navegador.
+- Las llaves de la pasarela nunca salen del backend y la firma de integridad
+  `SHA-256(reference + amountInCents + currency + integritySecret)` se calcula **siempre en el
+  servidor**.
 
 Ejemplo de creación:
 
@@ -283,6 +311,21 @@ Content-Type: application/json
 }
 ```
 
+Ejemplo de pago con tarjeta tokenizada (sandbox). El token se obtiene en el navegador llamando
+directamente a la pasarela (`POST {tokenizeUrl}` con la llave pública de `/gateway/config`):
+
+```http
+POST /api/v1/transactions/e7a1c0de-.../pay
+Content-Type: application/json
+
+{
+  "cardToken": "tok_test_1234567890abcdef"
+}
+```
+
+Si se intenta enviar la tarjeta en claro (`{ "card": { "number": … } }`), el `ValidationPipe`
+global la rechaza con 400 `Solicitud inválida` (whitelist estricto).
+
 ### Validaciones de negocio implementadas
 
 | Escenario | Comportamiento |
@@ -293,15 +336,18 @@ Content-Type: application/json
 | El orden de los ítems cambia | El `requestHash` ordena por `productId`; la misma `Idempotency-Key` sigue siendo válida |
 | Reintento por timeout con la misma `Idempotency-Key` y cuerpo | Devuelve la misma transacción (200) sin duplicar |
 | Misma clave con otro cuerpo | 409 `IDEMPOTENCY_KEY_REUSED` (`requestHash` distinto) |
-| Confirmar una transacción ya procesada | 409 `ALREADY_PROCESSED` sin volver a consultar la pasarela |
-| Pasarela caída / timeout al confirmar | La transacción queda `PENDING`; 3 reintentos con backoff en el adaptador; 502 `GATEWAY_UNAVAILABLE` |
+| Tarjeta con número inválido (Luhn/longitud), mes/año inválido o vencido, CVC o titular inválidos | Validación en el paso ③ del modal (Zod) antes de tokenizar; no se llama a la pasarela |
+| `cardToken` ausente o con formato inválido (no `tok_…`) | 400 `Solicitud inválida`; no se consulta la pasarela |
+| El cliente intenta enviar PAN/CVC al backend (`card{…}`) | 400 por whitelist estricto; nuestro backend nunca acepta datos de tarjeta |
+| Confirmar/pagar una transacción ya procesada | 409 `ALREADY_PROCESSED` sin volver a consultar/cobrar en la pasarela |
+| Pasarela caída / timeout al pagar o consultar | La transacción queda `PENDING`; 3 reintentos con backoff en el adaptador; 502 `GATEWAY_UNAVAILABLE` |
 | La pasarela reporta otra referencia/monto/moneda | 409 `GATEWAY_TRANSACTION_MISMATCH`; no se toca stock |
-| Tarjeta rechazada | `DECLINED`, sin cambios en stock ni entrega |
+| Tarjeta rechazada | `DECLINED` con el mensaje de la pasarela, sin cambios en stock ni entrega |
 | Aprobado pero sin stock en alguna línea entre pasos | Se revierte el descuento de las líneas anteriores → `void` en pasarela → `VOIDED` (compensación) |
 | Descuento de stock | `UPDATE ... WHERE id = ? AND stock >= ?` por cada línea, todas dentro de una misma transacción Prisma (todo o nada), solo tras confirmar `APPROVED` con la pasarela |
 | Firma de webhook inválida | 401 `INVALID_WEBHOOK_SIGNATURE` |
 | Correo / dirección inválidos | 400 `VALIDATION_FAILED` con detalle por campo |
-| Ráfagas | `@nestjs/throttler` por IP real (`trust proxy`): 120/min general, 20/min creación, 20/min confirmación |
+| Ráfagas | `@nestjs/throttler` por IP real (`trust proxy`): 120/min general, 20/min creación, 20/min pago/confirmación |
 
 ---
 
@@ -311,12 +357,13 @@ Requisitos: Node 24 (`.nvmrc`), npm, Docker + Docker Compose.
 
 ```bash
 # 1) Todo con Docker Compose (Postgres + backend + frontend Vite) contra la pasarela real de sandbox
-cp .env.example .env    # rellena las 2 URLs (API /v1 y widget.js) y las 4 llaves del sandbox (6 valores)
+cp .env.example .env    # rellena la URL base /v1 y las 4 llaves del sandbox (5 valores)
 docker compose up --build
 # SPA:  http://localhost:8080
 # API:  http://localhost:3000/api/v1  (Swagger en http://localhost:3000/docs)
-# El frontend recibe del backend la config firmada del widget (no hay variables VITE_ de pasarela).
-# El paso 3 del modal abre el widget oficial de la pasarela para ingresar la tarjeta.
+# El paso 3 del modal pide los datos de la tarjeta; el navegador la tokeniza directamente contra
+# el sandbox y el backend cobra con el token. Usa tarjetas de prueba con estructura válida
+# (p. ej. 4242 4242 4242 4242, 12/35, 123).
 
 # 2) O por partes
 cd backend
@@ -333,8 +380,9 @@ npm run dev                         # SPA en http://localhost:5173 (proxy /api �
 ```
 
 - El frontend llama a `/api/v1` por ruta relativa (mismo origen; sin CORS).
-- El frontend no guarda URL, llave pública ni datos de tarjeta: recibe del backend la config
-  firmada del widget (`widget` en la transacción) y abre el iframe de la pasarela.
+- El frontend no guarda secretos: solo recibe la config pública de tokenización y tokeniza la
+  tarjeta directamente contra la pasarela (HTTPS). Al backend solo le envía el token. La tarjeta
+  no se persiste en Redux ni en `localStorage`.
 - Sin `ORIGIN_VERIFY_ENABLED=true` en local; en producción es obligatorio (el arranque falla si
   se intenta desactivar con `NODE_ENV=production`).
 
@@ -355,31 +403,37 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 
 | Fecha | Frontend (líneas / ramas) | Backend (líneas / ramas) | Unitarias OK | E2E OK |
 |-------|---------------------------|--------------------------|--------------|--------|
-| 2026-12-16 | 98.24 % / 95.34 % | 99.41 % / 86.25 % | 129 front + 237 back | Pendiente de ejecutar contra `prod` (requiere despliegue) |
+| 2026-12-16 | 98.14 % / 95.23 % | 99.31 % / 86.36 % | 145 front + 271 back (3 skipped) | Flujo API verificado contra sandbox UAT (tokenización + pago APPROVED, stock y entrega actualizados); E2E Playwright pendiente contra `prod` |
 
 **Qué se prueba:**
 
-- **Frontend:** modelos, formato de moneda y cálculo estimado de cargos, adaptadores HTTP
-  (fetch, ProblemDetail, red, `X-Request-Id`), adaptador del widget de pago (carga única del
-  script, callback, cancelación, errores),
-  `localStorage` con fallback, slices y thunks (`cart`, `checkout`, idempotencia,
-  reintentos, recuperación, persistencia sin datos de tarjeta), `Stepper`, landing, catálogo,
-  drawer del carrito (cantidades, stock, Escape, estado vacío), `CheckoutModal` (validación de
-  cada paso, "Atrás" conserva datos, marca en vivo, resumen, error inline, error de pasarela con
-  reintento, reanudación tras refresh), resultado por estado y `CheckoutRecovery`.
-- **Backend:** dominio puro (cargos, máquina de estados, validaciones, firma de integridad del
-  widget), casos de uso ROP (stock, idempotencia, confirmación verificada contra la pasarela,
-  compensación, webhook), guard de origen, configuración zod, filtro global RFC 9457, adaptador de
-  pasarela (consulta GET con fallback de llave pública a privada, timeout, reintentos,
-  non-retryable), repositorios Prisma
-  (incluido descuento condicional) y **24 pruebas HTTP de integración** con `AppModule` real,
-  guards, throttler, Helmet, ProblemDetail, Swagger y `/metrics`.
+- **Frontend:** modelos, formato de moneda, cálculo estimado de cargos, **dominio de tarjeta**
+  (Luhn, detección VISA/MasterCard/AMEX/Diners, formateo, normalización), esquemas Zod (contacto,
+  entrega y tarjeta con vencimiento), adaptadores HTTP (fetch, ProblemDetail, red,
+  `X-Request-Id`), **adaptador de tokenización** (config pública cacheada, llamada directa a la
+  pasarela con llave pública, mapeo de errores sin filtrar la tarjeta), `localStorage` con
+  fallback, slices y thunks (`cart`, `checkout`, idempotencia,
+  reintentos, recuperación, pago con tarjeta sin persistirla), `Stepper`, landing, catálogo,
+  drawer del carrito, `CheckoutModal` (validación de cada paso, marca detectada, "Atrás" conserva
+  datos, resumen en backdrop, error inline, error de pasarela con reintento, reanudación tras
+  refresh), resultado por estado y `CheckoutRecovery`.
+- **Backend:** dominio puro (cargos, máquina de estados, validaciones, firma de integridad),
+  casos de uso ROP (stock, idempotencia, **pago con token de tarjeta**, confirmación verificada
+  contra la pasarela, compensación, webhook), guard de origen,
+  configuración zod, filtro global RFC 9457, adaptador de pasarela (acceptance token cacheado,
+  tokenización, creación de transacción, polling, consulta GET con fallback de llave pública a
+  privada, reintentos, non-retryable, extracción de marca/last4 de `payment_method.extra`),
+  repositorios Prisma (incluido descuento condicional) y **pruebas HTTP de integración** con
+  `AppModule` real, guards, throttler, Helmet, ProblemDetail, Swagger, `/gateway/config` (sin
+  secretos) y `/metrics`. El flujo de pago con token se verificó además contra el sandbox UAT
+  real: `APPROVED`, `cardBrand=cardLast4`, stock descontado y entrega `ASSIGNED`.
 - **PostgreSQL real (Testcontainers):** 20 compras simultáneas sobre stock 5 → exactamente 5
   aprobadas y stock final 0; compra multi-producto atómica (5 intentos con stock A=3, B=2 →
   exactamente 2 aprobados, sin descuadre); los `CHECK` impiden stock negativo y precio 0.
-- **E2E (Playwright, bonus):** flujo completo (landing → productos → carrito → modal de 3 pasos →
-  resultado) en Chromium, Firefox, WebKit, iPhone SE y Pixel 7, con recarga en el resultado,
-  validación paso a paso y verificación de que no hay desbordamiento horizontal.
+- **E2E (Playwright, bonus):** flujo completo (landing → productos → carrito → modal de 3 pasos
+  con tarjeta → backdrop resumen → resultado) en Chromium, Firefox, WebKit, iPhone SE y Pixel 7,
+  con recarga en el resultado, validación paso a paso y verificación de que no hay desbordamiento
+  horizontal.
 
 ---
 
@@ -420,9 +474,8 @@ cifrados con `alias/aws/ssm`; los lee el agente de ECS al iniciar la tarea):
 | `/checkout/prod/gateway/integrity-secret` | SecureString | Firma de integridad SHA-256 |
 | `/checkout/prod/gateway/events-secret` | SecureString | Verificación HMAC de webhooks |
 | `/checkout/prod/origin-secret` | SecureString | Header `X-Origin-Verify` (32+ bytes aleatorios) |
-| `/checkout/prod/gateway/public-key` | String | Llave pública del ambiente; el backend la entrega en runtime en la respuesta de la transacción (no se inyecta en el build del frontend) |
+| `/checkout/prod/gateway/public-key` | String | Llave pública del ambiente (tokenización de tarjetas) |
 | `/checkout/prod/gateway/base-url` | String | URL base `/v1` de la pasarela sandbox |
-| `/checkout/prod/gateway/widget-url` | String | URL del script `widget.js` de la pasarela |
 
 ---
 
@@ -466,7 +519,7 @@ terraform plan -out=tfplan && terraform apply tfplan
 
 ---
 
-## 9. Seguridad (OWASP Top 10 2025, HTTPS, cabeceras y tokenización)
+## 9. Seguridad (OWASP Top 10 2025, HTTPS, cabeceras y pago con tarjeta)
 
 Resumen de controles:
 
@@ -475,12 +528,12 @@ Resumen de controles:
 | A01 Broken Access Control | Guard de origen en Caddy + NestJS; SG solo desde prefijo de CloudFront; `/metrics` solo loopback; `/docs` off en prod; sin endpoints de administración; UUID v4 no enumerables |
 | A02 Security Misconfiguration | Config zod al arranque (falla si falta algo); Helmet; cabeceras en CloudFront; contenedor non-root `1001:1001`, rootfs read-only, `initProcessEnabled`, IMDSv2; S3 público bloqueado; errores 500 genéricos |
 | A03 Supply Chain | lockfiles, `npm audit` en CI, Dependabot, Actions por SHA, CodeQL, Trivy, ECR inmutable con escaneo, `node:24-alpine` |
-| A04 Cryptographic Failures | TLS 1.2+ en CloudFront y PostgreSQL (`sslmode=require`); secretos `SecureString` + KMS; firma SHA-256 de integridad; HMAC-SHA256 de webhooks con `timingSafeEqual`; nunca PAN/CVC |
+| A04 Cryptographic Failures | TLS 1.2+ en CloudFront y PostgreSQL (`sslmode=require`); secretos `SecureString` + KMS; firma SHA-256 de integridad; HMAC-SHA256 de webhooks con `timingSafeEqual`; nunca PAN/CVC en reposo |
 | A05 Injection | Prisma parametrizado; `ValidationPipe` global (`whitelist`, `forbidNonWhitelisted`, `transform`); class-validator + reglas de dominio; CSP; sin `dangerouslySetInnerHTML`; Zod en frontend; body limitado a 16 kb |
 | A06 Insecure Design | ROP; importes recalculados en servidor; idempotencia con `requestHash`; máquina de estados; stock condicional atómico + compensación `VOIDED`; throttler con `trust proxy` |
 | A07 Authentication Failures | Sin cuentas de usuario en el alcance; infraestructura por OIDC y SSM Session Manager; throttling estricto en creación y pago |
 | A08 Integrity Failures | Firma de webhook e integridad; imágenes inmutables; deploy solo desde `master` con CI + revisión |
-| A09 Logging & Alerting | pino JSON con `X-Request-Id` y redacción de PII/tokens/secretos; Caddy access log JSON; retención 30 días; métricas Prometheus; alarmas 5xx/CPU/créditos/instancia; SNS |
+| A09 Logging & Alerting | pino JSON con `X-Request-Id` y redacción de PII/tarjeta/tokens/secretos; Caddy access log JSON; retención 30 días; métricas Prometheus; alarmas 5xx/CPU/créditos/instancia; SNS |
 | A10 Exceptional Conditions | Filtro global 500 sin detalles; timeouts + 3 reintentos con backoff; `.orElse` en compensación; `orElse`/ROP corta en el primer error |
 
 **Cabeceras (CloudFront Response Headers Policy + Helmet):** `Strict-Transport-Security`
@@ -490,45 +543,57 @@ strict-origin-when-cross-origin`, `Permissions-Policy` mínima, `Cross-Origin-Op
 same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-XSS-Protection: 0`; se elimina
 `Server`/`X-Powered-By`.
 
-**Pago con el widget de la pasarela (PCI):** el PAN/CVC se escriben **dentro del iframe del
-widget** de la pasarela; ni nuestra UI ni nuestro backend los ven, registran o persisten. El
-backend solo entrega la configuración pública firmada (`scriptUrl`, `publicKey`, `currency`,
-`amountInCents`, `reference`, `signatureIntegrity`) y la firma de integridad
-`SHA-256(reference + amountInCents + currency + integritySecret)` se calcula **siempre en el
-servidor** (el secreto nunca llega al navegador). Al cerrarse el widget, el frontend envía solo
-el id de la transacción de la pasarela a `POST /api/v1/transactions/{id}/confirm`; el backend
-**consulta la pasarela y verifica** referencia, monto y moneda antes de tocar stock, entrega o
-estado (el estado que reporta el navegador no se usa para decidir).
+**Pago con tarjeta tokenizada y datos sensibles:** los datos de tarjeta se capturan en el paso ③
+del modal con validación de estructura (Luhn, marca, vencimiento, CVC) y **se tokenizan en el
+navegador** llamando directamente a la pasarela por HTTPS con la llave pública obtenida de
+`GET /api/v1/gateway/config`. El PAN/CVC **nunca llegan a nuestro backend**: en
+`POST /api/v1/transactions/{id}/pay` solo viaja `{ cardToken }`. El backend valida el formato del
+token, crea la transacción en la pasarela con la llave privada y la firma de integridad, y no
+persiste ni registra datos de tarjeta (pino enmascara además `req.body.card` y
+`req.body.card.*` como defensa en profundidad). Del pago solo se guardan `cardBrand` y
+`cardLast4` que devuelve la pasarela (`payment_method.extra`), nunca valores enviados por el
+navegador. La tarjeta tampoco se guarda en Redux ni en `localStorage`. El resultado que reporta
+el navegador no se usa para decidir: el backend consulta/verifica la transacción en la pasarela
+(referencia, monto y moneda) antes de tocar stock, entrega o estado.
 
 **Conexión con la pasarela real (sandbox):** el adaptador HTTP del backend implementa el
-contrato de la pasarela: consulta de transacción (`GET /transactions/{id}` con
-`Authorization: Bearer` de la llave pública y reintento con la privada si responde 401/403),
-anulación (`POST /transactions/{id}/void`), timeout + 3 reintentos con backoff, y **webhooks
-verificados con checksum HMAC-SHA256 de `X-Event-Id` + `X-Event-Timestamp`** usando el
-*events secret* (comparación en tiempo constante) con payload `data.transaction.{id, reference,
-status}`.
+contrato de la pasarela:
+- **Tokenización (navegador, llave pública):** `GET /api/v1/gateway/config` entrega
+  `{ tokenizeUrl, publicKey }`; el navegador llama `POST /tokens/cards` con `exp_year` en dos
+  dígitos y recibe `{ id, brand, last_four }`. El backend no implementa esta llamada.
+- `GET /transactions?reference=…` (llave privada) → **reintento idempotente**: si ya existe una
+  transacción con nuestra referencia se reconcilia esa en vez de volver a cobrar.
+- `GET /merchants/{public_key}` → `acceptance_token` (cacheado en memoria).
+- `POST /transactions` (llave privada) con la firma de integridad como string y
+  `payment_method: { type: CARD, token, installments: 1 }` → transacción.
+- Poll `GET /transactions/{id}` si queda `PENDING` hasta estado terminal (hasta 10 consultas).
+- Anulación (`POST /transactions/{id}/void`, llave privada), timeout + 3 reintentos con backoff.
+- **Webhooks** verificados con checksum HMAC-SHA256 de `X-Event-Id` + `X-Event-Timestamp`
+  usando el *events secret* (comparación en tiempo constante) con payload
+  `data.transaction.{id, reference, status}`.
 
-El modelo de ambientes es el de la pasarela: **dos URLs (API y widget) y cuatro llaves por
+El modelo de ambientes es el de la pasarela: **una URL base `/v1` y cuatro llaves por
 ambiente**. Sandbox: `pub_test_…`, `prv_test_…`, `test_integrity_…`, `test_events_…`; producción:
 `pub_prod_…`, `prv_prod_…`, `prod_integrity_…`, `prod_events_…`. Cambiar de ambiente es cambiar
-esos 6 valores en `.env` (o en SSM/Terraform en prod):
+esos 5 valores en `.env` (o en SSM/Terraform en prod):
 
 | Variable | Qué poner |
 |----------|-----------|
 | `PAYMENT_GATEWAY_BASE_URL` | URL base `/v1` del API del ambiente (sandbox o producción) |
-| `PAYMENT_GATEWAY_WIDGET_URL` | URL del script `widget.js` del ambiente |
-| `PAYMENT_GATEWAY_PUBLIC_KEY` | Llave pública del ambiente (`pub_test_…` / `pub_prod_…`) |
+| `PAYMENT_GATEWAY_PUBLIC_KEY` | Llave pública del ambiente (`pub_test_…` / `pub_prod_…`); se entrega al navegador en `/gateway/config` para tokenizar |
 | `PAYMENT_GATEWAY_PRIVATE_KEY` | Llave privada del ambiente (`prv_test_…` / `prv_prod_…`) |
 | `PAYMENT_GATEWAY_INTEGRITY_SECRET` | Secreto de integridad (`test_integrity_…` / `prod_integrity_…`) |
 | `PAYMENT_GATEWAY_EVENTS_SECRET` | Secreto de eventos (`test_events_…` / `prod_events_…`) |
 
 En la pasarela configura el webhook hacia
 `https://<distribution>.cloudfront.net/api/v1/webhooks/payment-gateway` para los eventos de
-transacción. No hay pasarela simulada: Docker Compose exige estas 6 variables en `.env`.
+transacción. No hay pasarela simulada: Docker Compose exige estas 5 variables en `.env`.
 
 **Logs y métricas:** `payments_total{status}`, `payment_gateway_duration_seconds`,
 `payment_gateway_errors_total`, `http_request_duration_seconds`, `stock_conflicts_total`,
-`idempotency_replays_total`; campos enmascarados (`email`, `phone`, `authorization`, `x-origin-verify`, `x-event-checksum`, `*secret*`, `*key*`). Alarmas: 5xx, CPU ECS, instancia ASG, créditos de CPU t3.
+`idempotency_replays_total`; campos enmascarados (`email`, `phone`, `card`, `card.*`,
+`authorization`, `x-origin-verify`, `x-event-checksum`, `*secret*`, `*key*`). Alarmas: 5xx, CPU
+ECS, instancia ASG, créditos de CPU t3.
 
 ---
 
@@ -538,8 +603,9 @@ transacción. No hay pasarela simulada: Docker Compose exige estas 6 variables e
   y `awsvpc`.
 - Sin WAF ni GuardDuty por costo (se mitiga con SG + verificación de origen + throttler + Helmet);
   añadirlos si el tráfico o el cumplimiento lo requieren.
-- La pasarela real debe confirmar la especificación vigente de firma de integridad y webhooks; el
-  adaptador HTTP está listo con placeholders y pruebas de vectores conocidos.
+- La tokenización se hace directamente desde el navegador contra la pasarela (CORS abierto en el
+  sandbox; verificar la allowlist de orígenes en producción real). El backend solo maneja el
+  token: el alcance PCI se reduce a no almacenar ni procesar PAN/CVC.
 - La reserva de stock es al aprobar el pago (no al crear la transacción); un pico de demanda puede
   producir `VOIDED` compensados.
 - Reembolsos automáticos, conciliación programada (cron), reintentos de webhooks y multi-bodega

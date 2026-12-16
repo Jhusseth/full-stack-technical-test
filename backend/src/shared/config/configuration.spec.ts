@@ -7,7 +7,6 @@ function baseEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     ORIGIN_VERIFY_ENABLED: 'true',
     ORIGIN_SECRET: 'super-secret-origin-value',
     PAYMENT_GATEWAY_BASE_URL: 'https://gateway.test.local/v1',
-    PAYMENT_GATEWAY_WIDGET_URL: 'https://checkout.test.local/widget.js',
     PAYMENT_GATEWAY_PUBLIC_KEY: 'pub',
     PAYMENT_GATEWAY_PRIVATE_KEY: 'prv',
     PAYMENT_GATEWAY_INTEGRITY_SECRET: 'integrity',
@@ -66,14 +65,12 @@ describe('loadConfig', () => {
 
   it('valida URL de la pasarela y puertos', () => {
     expect(() => loadConfig(baseEnv({ PAYMENT_GATEWAY_BASE_URL: 'no-es-url' }))).toThrow();
-    expect(() => loadConfig(baseEnv({ PAYMENT_GATEWAY_WIDGET_URL: 'no-es-url' }))).toThrow();
     expect(() => loadConfig(baseEnv({ PORT: '70000' }))).toThrow();
   });
 
   it('el provider de Nest usa process.env', () => {
     process.env.DATABASE_URL = 'postgresql://u:p@localhost:5432/x';
     process.env.PAYMENT_GATEWAY_BASE_URL = 'https://gateway.test.local/v1';
-    process.env.PAYMENT_GATEWAY_WIDGET_URL = 'https://checkout.test.local/widget.js';
     process.env.PAYMENT_GATEWAY_PUBLIC_KEY = 'pub';
     process.env.PAYMENT_GATEWAY_PRIVATE_KEY = 'prv';
     process.env.PAYMENT_GATEWAY_INTEGRITY_SECRET = 'i';

@@ -44,6 +44,7 @@ describe('dominio de clientes', () => {
 describe('UpsertCustomerUseCase', () => {
   function build(overrides: Partial<CustomerRepositoryPort> = {}) {
     const repository: CustomerRepositoryPort = {
+      findById: jest.fn(),
       findByEmail: jest.fn(),
       upsertByEmail: jest.fn().mockResolvedValue({ customer: aCustomer(), created: true }),
       ...overrides,
