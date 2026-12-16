@@ -62,14 +62,15 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
    (`GET /api/v1/gateway/config` → `{ tokenizeUrl, publicKey }`) y llama directamente a
    `POST {tokenizeUrl}` con la llave pública y los datos de la tarjeta → `{ id: "tok_…",
    brand, last_four }`. El PAN/CVC **nunca se envían a nuestro backend ni se guardan**.
-3. `POST /api/v1/transactions/{id}/pay` con `{ cardToken }`:
-   - El backend valida el formato del token y **nunca ve la tarjeta**.
+3. `POST /api/v1/transactions/{id}/pay` con `{ cardToken, installments }`:
+   - El backend valida el formato del token y las cuotas (1–36, por defecto 1) y **nunca ve la
+     tarjeta**.
    - `GET /v1/transactions?reference=…` (llave privada) → reintento idempotente si ya existe.
    - `GET /v1/merchants/{publicKey}` → `acceptance_token` (cacheado).
    - `POST /v1/transactions` (llave privada) con `reference`, `amount_in_cents`, `currency`,
      firma de integridad `SHA-256(reference + amountInCents + currency + integritySecret)`,
-     `payment_method: { type: CARD, token, installments: 1 }`, `customer_data` y
-     `customer_email`.
+     `payment_method: { type: CARD, token, installments }` (las cuotas elegidas en el paso ③),
+     `customer_data` y `customer_email`.
    - Si queda `PENDING`, `GET /v1/transactions/{id}` hasta estado terminal (con timeout → queda
      `PENDING` y se concilia por webhook).
    - La marca y los últimos 4 dígitos se toman de la respuesta de la pasarela
@@ -320,9 +321,12 @@ POST /api/v1/transactions/e7a1c0de-.../pay
 Content-Type: application/json
 
 {
-  "cardToken": "tok_test_1234567890abcdef"
+  "cardToken": "tok_test_1234567890abcdef",
+  "installments": 3
 }
 ```
+
+`installments` es opcional (entero 1–36, por defecto 1); el frontend ofrece 1, 2, 3, 6 o 12.
 
 Si se intenta enviar la tarjeta en claro (`{ "card": { "number": … } }`), el `ValidationPipe`
 global la rechaza con 400 `Solicitud inválida` (whitelist estricto).
@@ -339,6 +343,7 @@ global la rechaza con 400 `Solicitud inválida` (whitelist estricto).
 | Misma clave con otro cuerpo | 409 `IDEMPOTENCY_KEY_REUSED` (`requestHash` distinto) |
 | Tarjeta con número inválido (Luhn/longitud), mes/año inválido o vencido, CVC o titular inválidos | Validación en el paso ③ del modal (Zod) antes de tokenizar; no se llama a la pasarela |
 | `cardToken` ausente o con formato inválido (no `tok_…`) | 400 `Solicitud inválida`; no se consulta la pasarela |
+| `installments` fuera de 1–36 o no entero | 400 `VALIDATION_FAILED`; no se consulta la pasarela |
 | El cliente intenta enviar PAN/CVC al backend (`card{…}`) | 400 por whitelist estricto; nuestro backend nunca acepta datos de tarjeta |
 | Confirmar/pagar una transacción ya procesada | 409 `ALREADY_PROCESSED` sin volver a consultar/cobrar en la pasarela |
 | Pasarela caída / timeout al pagar o consultar | La transacción queda `PENDING`; 3 reintentos con backoff en el adaptador; 502 `GATEWAY_UNAVAILABLE` |
@@ -404,7 +409,7 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 
 | Fecha | Frontend (líneas / ramas) | Backend (líneas / ramas) | Unitarias OK | E2E OK |
 |-------|---------------------------|--------------------------|--------------|--------|
-| 2026-12-16 | 98.14 % / 95.23 % | 99.31 % / 86.36 % | 145 front + 271 back (3 skipped) | Flujo API verificado contra sandbox UAT (tokenización + pago APPROVED, stock y entrega actualizados); E2E Playwright pendiente contra `prod` |
+| 2026-12-16 | 98.24 % / 94.61 % | 99.37 % / 86.56 % | 147 front + 277 back (3 skipped) | Flujo API verificado contra sandbox UAT (tokenización + pago APPROVED, stock y entrega actualizados); E2E Playwright pendiente contra `prod` |
 
 **Qué se prueba:**
 
@@ -509,9 +514,10 @@ aws cloudformation deploy \
   `EcsClusterName`, `EcsServiceName`, `MigrationTaskFamily`, etc.
 - Tras el primer despliegue, carga las variables de repositorio de GitHub y haz push a `master`
   para que `cd-backend` publique la primera imagen y `cd-frontend` publique la SPA.
-- **URLs de la prueba** (rellenar tras el despliegue):
+- **URLs de la prueba** (sustituir `<distribution>` por el ID de tu distribución de CloudFront):
   - SPA: `https://<distribution>.cloudfront.net/`
   - API: `https://<distribution>.cloudfront.net/api/v1`
+  - Swagger UI (si `ENABLE_DOCS=true`): `https://<distribution>.cloudfront.net/docs`
   - Mozilla Observatory: _pendiente de ejecutar sobre la URL desplegada_ (objetivo A/A+).
 - **Cierre:** `bash infra/cloudformation/scripts/delete-stack.sh checkout-platform-prod` (o
   `cd-infra` con `confirm_destroy=DESTROY`).
@@ -576,7 +582,8 @@ contrato de la pasarela:
   transacción con nuestra referencia se reconcilia esa en vez de volver a cobrar.
 - `GET /merchants/{public_key}` → `acceptance_token` (cacheado en memoria).
 - `POST /transactions` (llave privada) con la firma de integridad como string y
-  `payment_method: { type: CARD, token, installments: 1 }` → transacción.
+  `payment_method: { type: CARD, token, installments }` (cuotas elegidas, 1–36, por defecto 1)
+  → transacción.
 - Poll `GET /transactions/{id}` si queda `PENDING` hasta estado terminal (hasta 10 consultas).
 - Anulación (`POST /transactions/{id}/void`, llave privada), timeout + 3 reintentos con backoff.
 - **Webhooks** verificados con checksum HMAC-SHA256 de `X-Event-Id` + `X-Event-Timestamp`
@@ -632,6 +639,8 @@ ECS, instancia ASG, créditos de CPU t3.
 ```
 ├── .github/workflows/        CI/CD, CodeQL, Dependabot, plantilla de PR, CODEOWNERS
 ├── docs/
+│   ├── SPEC.md               Especificación as-built (v5.0)
+│   ├── adr/                  Decisiones de arquitectura (ADR-001 … ADR-008)
 │   ├── openapi.json          Contrato OpenAPI 3.0.3
 │   └── postman/              Colección Postman
 ├── frontend/                 React 19 + Vite + Redux Toolkit + Tailwind + Jest

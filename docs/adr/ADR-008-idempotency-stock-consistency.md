@@ -1,7 +1,10 @@
-# ADR-007 — Idempotencia del pago y consistencia de stock
+# ADR-008 — Idempotencia del pago y consistencia de stock
 
 - Estado: aceptado
 - Fecha: 2026-12-15
+- Nota: el flujo de pago se actualizó en [ADR-007](ADR-007-direct-card-api.md) (tokenización en
+  el navegador + `POST /transactions/{id}/pay` con `{ cardToken }`); la idempotencia y el
+  descuento condicional de stock descritos aquí siguen vigentes.
 
 ## Contexto
 
@@ -13,13 +16,13 @@ stock negativo; y un pago aprobado cuya reserva de stock falla debe compensarse.
 - **Idempotencia:** `POST /transactions` exige `Idempotency-Key` (UUID). Al crear se guarda
   `idempotencyKey` (único) y `requestHash` (SHA-256 del cuerpo normalizado, con los ítems
   ordenados por `productId`). Misma clave + mismo hash → se devuelve el recurso existente
-  (201/200); misma clave + otro cuerpo → 409 `IDEMPOTENCY_KEY_REUSED`. El pago se confirma con
-  `POST /transactions/{id}/confirm` (`{ gatewayTransactionId }`, ver ADR-006): un reintento sobre
+  (201/200); misma clave + otro cuerpo → 409 `IDEMPOTENCY_KEY_REUSED`. El pago se completa con
+  `POST /transactions/{id}/pay` (`{ cardToken, installments? }`, ver ADR-007): un reintento sobre
   una transacción ya procesada responde 409 `ALREADY_PROCESSED` sin volver a consultar la
   pasarela ni a tocar stock.
-- **Estados:** `PENDING → APPROVED | DECLINED | ERROR | VOIDED`. Confirmar una transacción que no
+- **Estados:** `PENDING → APPROVED | DECLINED | ERROR | VOIDED`. Pagar una transacción que no
   está en `PENDING` → 409 `ALREADY_PROCESSED`.
-- **Stock:** al confirmar `APPROVED` contra la pasarela, dentro de una transacción Prisma y por
+- **Stock:** al quedar `APPROVED` contra la pasarela, dentro de una transacción Prisma y por
   cada línea (`TransactionItem`) del carrito:
   `UPDATE products SET stock = stock - $qty, version = version + 1 WHERE id = $id AND stock >= $qty`.
   Si `count = 0` en alguna línea → se revierten los descuentos ya hechos y se compensa:
