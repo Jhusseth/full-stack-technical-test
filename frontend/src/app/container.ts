@@ -1,17 +1,9 @@
-import type {
-  PaymentWidgetPort,
-  WidgetPaymentResult,
-} from '../application/ports/payment-widget.port';
 import { LoadCatalogUseCase } from '../application/usecases/load-catalog.use-case';
 import { RecoverCheckoutUseCase } from '../application/usecases/recover-checkout.use-case';
 import { StartCheckoutUseCase } from '../application/usecases/start-checkout.use-case';
-import type {
-  CreateTransactionInput,
-  PaymentWidgetConfig,
-  Product,
-  Transaction,
-} from '../domain/models';
-import { WidgetPaymentAdapter } from '../infrastructure/gateway/widget-payment.adapter';
+import type { CardInput, TokenizedCard } from '../domain/card';
+import type { CreateTransactionInput, Product, Transaction } from '../domain/models';
+import { TokenizeCardAdapter } from '../infrastructure/gateway/tokenize-card.adapter';
 import { HttpCatalogAdapter } from '../infrastructure/http/http-catalog.adapter';
 import { HttpPaymentAdapter } from '../infrastructure/http/http-payment.adapter';
 
@@ -20,15 +12,20 @@ export interface CheckoutServices {
   listProducts(): Promise<Product[]>;
   getProduct(id: string): Promise<Product>;
   startCheckout(input: CreateTransactionInput, idempotencyKey: string): Promise<Transaction>;
-  confirmPayment(transactionId: string, gatewayTransactionId: string): Promise<Transaction>;
+  /** Tokeniza la tarjeta directamente contra la pasarela (nunca sale hacia nuestro backend). */
+  tokenizeCard(card: CardInput): Promise<TokenizedCard>;
+  payWithCard(
+    transactionId: string,
+    cardToken: string,
+    installments?: number,
+  ): Promise<Transaction>;
   recoverCheckout(transactionId: string): Promise<Transaction>;
-  openPaymentWidget(config: PaymentWidgetConfig): Promise<WidgetPaymentResult | null>;
 }
 
 export function createServices(): CheckoutServices {
   const catalog = new HttpCatalogAdapter();
   const payments = new HttpPaymentAdapter();
-  const widget: PaymentWidgetPort = new WidgetPaymentAdapter();
+  const tokenizer = new TokenizeCardAdapter();
 
   const loadCatalog = new LoadCatalogUseCase(catalog);
   const startCheckout = new StartCheckoutUseCase(payments);
@@ -38,10 +35,10 @@ export function createServices(): CheckoutServices {
     listProducts: () => loadCatalog.list(),
     getProduct: (id) => loadCatalog.getById(id),
     startCheckout: (input, key) => startCheckout.execute(input, key),
-    confirmPayment: (transactionId, gatewayTransactionId) =>
-      payments.confirmPayment(transactionId, gatewayTransactionId),
+    tokenizeCard: (card) => tokenizer.tokenize(card),
+    payWithCard: (transactionId, cardToken, installments) =>
+      payments.payWithCard(transactionId, cardToken, installments),
     recoverCheckout: (id) => recoverCheckout.execute(id),
-    openPaymentWidget: (config) => widget.open(config),
   };
 }
 

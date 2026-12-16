@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: 'Acción de Terraform'
+        description: 'Acción de CloudFormation'
         required: true
-        default: plan
+        default: preview
         type: choice
-        options: [plan, apply]
+        options: [preview, deploy]
       confirm_destroy:
-        description: 'Escribir DESTROY para ejecutar terraform destroy (cierre de la prueba)'
+        description: 'Escribir DESTROY para ejecutar delete-stack (cierre de la prueba)'
         required: false
         default: ''
 
@@ -24,15 +24,13 @@ concurrency:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  STACK_NAME: prod-checkout-platform
 
 jobs:
-  terraform:
-    name: Terraform ${{ inputs.action }} (entorno prod con aprobación manual)
+  cloudformation:
+    name: CloudFormation ${{ inputs.action }} (entorno prod con aprobación manual)
     runs-on: ubuntu-latest
     environment: prod
-    defaults:
-      run:
-        working-directory: infra/envs/prod
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -43,45 +41,46 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Configurar Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
-        with:
-          terraform_version: '1.10.5'
-          terraform_wrapper: false
-
-      - name: terraform init (estado remoto S3 con bloqueo nativo)
+      - name: CloudFormation changeset preview (solo con acción preview)
+        if: inputs.action == 'preview' && inputs.confirm_destroy != 'DESTROY'
         run: |
-          terraform init -input=false \
-            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
-            -backend-config="key=prod/terraform.tfstate" \
-            -backend-config="region=${{ env.AWS_REGION }}"
-
-      - name: terraform plan
-        if: inputs.action == 'plan' || inputs.confirm_destroy != 'DESTROY'
-        run: terraform plan -input=false -no-color -out=tfplan
+          bash infra/cloudformation/scripts/changeset-preview.sh \
+            "$STACK_NAME" infra/cloudformation/template.yaml \
+            "DatabaseUrl=${DATABASE_URL}" \
+            "GatewayPrivateKey=${GATEWAY_PRIVATE_KEY}" \
+            "GatewayIntegritySecret=${GATEWAY_INTEGRITY_SECRET}" \
+            "GatewayEventsSecret=${GATEWAY_EVENTS_SECRET}" \
+            "OriginSecret=${ORIGIN_SECRET}"
         env:
-          TF_VAR_database_url: ${{ secrets.TF_VAR_DATABASE_URL }}
-          TF_VAR_gateway_private_key: ${{ secrets.TF_VAR_GATEWAY_PRIVATE_KEY }}
-          TF_VAR_gateway_integrity_secret: ${{ secrets.TF_VAR_GATEWAY_INTEGRITY_SECRET }}
-          TF_VAR_gateway_events_secret: ${{ secrets.TF_VAR_GATEWAY_EVENTS_SECRET }}
-          TF_VAR_origin_secret: ${{ secrets.TF_VAR_ORIGIN_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GATEWAY_PRIVATE_KEY: ${{ secrets.GATEWAY_PRIVATE_KEY }}
+          GATEWAY_INTEGRITY_SECRET: ${{ secrets.GATEWAY_INTEGRITY_SECRET }}
+          GATEWAY_EVENTS_SECRET: ${{ secrets.GATEWAY_EVENTS_SECRET }}
+          ORIGIN_SECRET: ${{ secrets.ORIGIN_SECRET }}
 
-      - name: terraform apply (solo con acción apply)
-        if: inputs.action == 'apply' && inputs.confirm_destroy != 'DESTROY'
-        run: terraform apply -input=false -auto-approve tfplan
+      - name: CloudFormation deploy (solo con acción deploy)
+        if: inputs.action == 'deploy' && inputs.confirm_destroy != 'DESTROY'
+        run: |
+          TEMPLATE_URL=$(bash infra/cloudformation/scripts/upload-template.sh "$STACK_NAME" infra/cloudformation/template.yaml)
+          aws cloudformation deploy \
+            --stack-name "$STACK_NAME" \
+            --template-url "$TEMPLATE_URL" \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              "DatabaseUrl=${DATABASE_URL}" \
+              "GatewayPrivateKey=${GATEWAY_PRIVATE_KEY}" \
+              "GatewayIntegritySecret=${GATEWAY_INTEGRITY_SECRET}" \
+              "GatewayEventsSecret=${GATEWAY_EVENTS_SECRET}" \
+              "OriginSecret=${ORIGIN_SECRET}"
         env:
-          TF_VAR_database_url: ${{ secrets.TF_VAR_DATABASE_URL }}
-          TF_VAR_gateway_private_key: ${{ secrets.TF_VAR_GATEWAY_PRIVATE_KEY }}
-          TF_VAR_gateway_integrity_secret: ${{ secrets.TF_VAR_GATEWAY_INTEGRITY_SECRET }}
-          TF_VAR_gateway_events_secret: ${{ secrets.TF_VAR_GATEWAY_EVENTS_SECRET }}
-          TF_VAR_origin_secret: ${{ secrets.TF_VAR_ORIGIN_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GATEWAY_PRIVATE_KEY: ${{ secrets.GATEWAY_PRIVATE_KEY }}
+          GATEWAY_INTEGRITY_SECRET: ${{ secrets.GATEWAY_INTEGRITY_SECRET }}
+          GATEWAY_EVENTS_SECRET: ${{ secrets.GATEWAY_EVENTS_SECRET }}
+          ORIGIN_SECRET: ${{ secrets.ORIGIN_SECRET }}
 
-      - name: terraform destroy (cierre de la prueba)
+      - name: CloudFormation delete-stack (cierre de la prueba)
         if: inputs.confirm_destroy == 'DESTROY'
-        run: terraform destroy -input=false -auto-approve
-        env:
-          TF_VAR_database_url: ${{ secrets.TF_VAR_DATABASE_URL }}
-          TF_VAR_gateway_private_key: ${{ secrets.TF_VAR_GATEWAY_PRIVATE_KEY }}
-          TF_VAR_gateway_integrity_secret: ${{ secrets.TF_VAR_GATEWAY_INTEGRITY_SECRET }}
-          TF_VAR_gateway_events_secret: ${{ secrets.TF_VAR_GATEWAY_EVENTS_SECRET }}
-          TF_VAR_origin_secret: ${{ secrets.TF_VAR_ORIGIN_SECRET }}
+        run: |
+          bash infra/cloudformation/scripts/delete-stack.sh "$STACK_NAME"

@@ -17,7 +17,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link
             to="/"
             className="flex items-center gap-2 rounded-lg py-1 text-ink"
-            aria-label="Checkout seguro — Inicio"
+            aria-label="CheckoutSec — Inicio"
           >
             <svg
               viewBox="0 0 24 24"
@@ -40,7 +40,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               />
             </svg>
             <span className="hidden font-heading text-lg font-semibold tracking-tight md:inline">
-              Checkout seguro
+              CheckoutSec
             </span>
           </Link>
 

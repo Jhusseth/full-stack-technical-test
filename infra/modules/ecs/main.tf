@@ -36,10 +36,6 @@ variable "gateway_base_url" {
   type = string
 }
 
-variable "gateway_widget_url" {
-  type        = string
-  description = "URL del script widget.js de la pasarela"
-}
 
 variable "gateway_public_key" {
   type = string
@@ -78,7 +74,7 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
   }
 }
 
-# Rol de ejecución: leer SOLO los parámetros /checkout/prod/*, descifrarlos y escribir logs.
+# Rol de ejecución: leer SOLO los parámetros /prod/*, descifrarlos y escribir logs.
 resource "aws_iam_role" "execution" {
   name               = "${var.name}-ecs-execution-role"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
@@ -174,7 +170,6 @@ locals {
     { name = "TRUST_PROXY", value = "1" },
     { name = "LOG_LEVEL", value = "info" },
     { name = "PAYMENT_GATEWAY_BASE_URL", value = var.gateway_base_url },
-    { name = "PAYMENT_GATEWAY_WIDGET_URL", value = var.gateway_widget_url },
     { name = "PAYMENT_GATEWAY_PUBLIC_KEY", value = var.gateway_public_key },
   ]
 

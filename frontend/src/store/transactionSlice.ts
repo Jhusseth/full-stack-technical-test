@@ -3,7 +3,7 @@ import type { ProblemDetail, Transaction } from '../domain/models';
 
 export type PaymentStatus = 'IDLE' | 'PROCESSING' | 'DONE' | 'ERROR';
 
-/** Estado efímero del pago (no se persiste). No contiene datos de tarjeta: los captura el widget. */
+/** Estado efímero del pago (no se persiste). Nunca contiene datos de tarjeta. */
 export interface TransactionState {
   transaction: Transaction | null;
   paymentStatus: PaymentStatus;
@@ -33,6 +33,10 @@ const transactionSlice = createSlice({
       state.paymentStatus = 'ERROR';
       state.error = action.payload;
     },
+    clearPaymentError(state) {
+      state.paymentStatus = 'IDLE';
+      state.error = null;
+    },
     setTransactionFromServer(state, action: PayloadAction<Transaction>) {
       state.transaction = action.payload;
     },
@@ -46,6 +50,7 @@ export const {
   paymentStarted,
   paymentSucceeded,
   paymentFailed,
+  clearPaymentError,
   setTransactionFromServer,
   resetTransaction,
 } = transactionSlice.actions;

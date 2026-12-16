@@ -14,6 +14,7 @@ export interface UpsertCustomerResult {
 }
 
 export interface CustomerRepositoryPort {
+  findById(id: string): Promise<Customer | null>;
   findByEmail(email: string): Promise<Customer | null>;
   upsertByEmail(data: UpsertCustomerData): Promise<UpsertCustomerResult>;
 }

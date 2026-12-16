@@ -181,10 +181,7 @@ describe('AppShell', () => {
       </AppShell>,
       { route: '/' },
     );
-    expect(screen.getByRole('link', { name: 'Checkout seguro — Inicio' })).toHaveAttribute(
-      'href',
-      '/',
-    );
+    expect(screen.getByRole('link', { name: 'CheckoutSec — Inicio' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: 'Inicio' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Productos' })).toHaveAttribute('href', '/products');
     expect(screen.getByRole('button', { name: 'Abrir carrito, vacío' })).toBeInTheDocument();

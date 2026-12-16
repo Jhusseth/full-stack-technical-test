@@ -23,9 +23,9 @@ const FEATURES = [
     ),
   },
   {
-    title: 'Completa tus datos en 3 pasos',
+    title: 'Completa tus datos en 4 pasos',
     description:
-      'Un asistente claro te guía por contacto, entrega y pago. Validas cada paso antes de continuar, sin formularios interminables.',
+      'Un asistente claro te guía por contacto, entrega, tarjeta y resumen. Validas cada paso antes de continuar, sin formularios interminables.',
     icon: (
       <>
         <path
@@ -52,7 +52,7 @@ const FEATURES = [
 ] as const;
 
 const TRUST = [
-  { value: '3 pasos', label: 'para completar tu compra' },
+  { value: '4 pasos', label: 'para completar tu compra' },
   { value: '0', label: 'datos de tarjeta almacenados' },
   { value: 'TLS 1.2+', label: 'conexión cifrada de extremo a extremo' },
   { value: 'Tiempo real', label: 'stock actualizado al aprobar el pago' },
@@ -182,13 +182,13 @@ export function LandingPage() {
         <div className="flex flex-col gap-5">
           <span className="inline-flex w-fit items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-sm font-semibold text-accent">
             <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
-            Pago seguro · entorno sandbox
+            Pago seguro
           </span>
           <h1
             id="hero-title"
             className="font-heading text-4xl font-semibold leading-tight tracking-tight text-ink sm:text-5xl"
           >
-            Tu compra, lista en <span className="text-accent">tres pasos</span>.
+            Tu compra, lista en <span className="text-accent">cuatro pasos</span>.
           </h1>
           <p className="max-w-xl text-lg text-ink-muted">
             Elige tus productos, agrega al carrito y paga con tarjeta mediante un checkout guiado
@@ -343,7 +343,7 @@ export function LandingPage() {
             ¿Listo para estrenar algo nuevo?
           </h2>
           <p className="text-base text-ink-muted">
-            Arma tu carrito y completa el pago en tres pasos.
+            Arma tu carrito y completa el pago en cuatro pasos.
           </p>
         </div>
         <Link

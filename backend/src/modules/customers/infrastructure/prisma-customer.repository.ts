@@ -21,6 +21,11 @@ function toCustomer(row: PrismaCustomer): Customer {
 export class PrismaCustomerRepository implements CustomerRepositoryPort {
   constructor(private readonly prisma: PrismaService) {}
 
+  async findById(id: string): Promise<Customer | null> {
+    const row = await this.prisma.customer.findUnique({ where: { id } });
+    return row ? toCustomer(row) : null;
+  }
+
   async findByEmail(email: string): Promise<Customer | null> {
     const row = await this.prisma.customer.findUnique({ where: { email } });
     return row ? toCustomer(row) : null;

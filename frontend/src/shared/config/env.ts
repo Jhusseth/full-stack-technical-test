@@ -5,9 +5,9 @@ export interface AppConfig {
 /**
  * Configuración pública inyectada por Vite en build-time (`define.__APP_CONFIG__`).
  * En Jest se define como global en test/setup.ts.
- * La configuración de la pasarela (script del widget, llave pública, monto, referencia y firma)
- * NO vive aquí: llega en runtime en la respuesta de POST /api/v1/transactions, una única fuente
- * de verdad en el backend.
+ * Las llaves y secretos de la pasarela NO viven aquí: el frontend obtiene la config pública de
+ * tokenización (URL + llave pública) en GET /api/v1/gateway/config, tokeniza la tarjeta
+ * directamente contra la pasarela y al backend solo le envía el token.
  */
 export function getAppConfig(): AppConfig {
   const raw = (globalThis as { __APP_CONFIG__?: Partial<AppConfig> }).__APP_CONFIG__;

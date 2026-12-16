@@ -57,6 +57,7 @@ function setup(
   } as unknown as jest.Mocked<ProductRepositoryPort>;
 
   const customers = {
+    findById: jest.fn(),
     findByEmail: jest.fn(),
     upsertByEmail: jest.fn().mockResolvedValue({ customer: aCustomer(), created: true }),
   } as unknown as jest.Mocked<CustomerRepositoryPort>;

@@ -28,6 +28,24 @@
   ],
   "item": [
     {
+      "name": "Pasarela (config pública)",
+      "item": [
+        {
+          "name": "Obtener config de tokenización (URL + llave pública)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/gateway/config"
+          }
+        }
+      ]
+    },
+    {
       "name": "Productos",
       "item": [
         {
@@ -151,7 +169,28 @@
           }
         },
         {
-          "name": "Confirmar pago (verifica en pasarela)",
+          "name": "Pagar con tarjeta (token de la pasarela)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cardToken\": \"tok_test_1234567890abcdef\"\n}"
+            },
+            "url": "{{baseUrl}}/transactions/{{transactionId}}/pay"
+          }
+        },
+        {
+          "name": "Re-verificar pago (conciliación)",
           "request": {
             "method": "POST",
             "header": [

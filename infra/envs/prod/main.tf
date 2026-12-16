@@ -1,7 +1,7 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  name_prefix = "${var.project}-${var.environment}"
+  name_prefix = "${var.environment}-${var.project}"
   account_id  = data.aws_caller_identity.current.account_id
 
   tags = {
@@ -29,7 +29,7 @@ module "network" {
 module "parameters" {
   source = "../../modules/parameters"
 
-  name_prefix              = "/${var.project}/${var.environment}"
+  name_prefix              = "/${var.environment}"
   database_url             = var.database_url
   gateway_private_key      = var.gateway_private_key
   gateway_integrity_secret = var.gateway_integrity_secret
@@ -37,7 +37,6 @@ module "parameters" {
   origin_secret            = var.origin_secret
   gateway_public_key       = var.gateway_public_key
   gateway_base_url         = var.gateway_base_url
-  gateway_widget_url       = var.gateway_widget_url
   tags                     = local.tags
 }
 
@@ -47,7 +46,7 @@ module "parameters" {
 module "frontend_hosting" {
   source = "../../modules/frontend-hosting"
 
-  bucket_name = "${local.name_prefix}-spa-${local.account_id}"
+  bucket_name = "${var.environment}-spa-${local.account_id}-frontend"
   tags        = local.tags
 }
 
@@ -63,8 +62,8 @@ module "observability" {
   service_name           = "${local.name_prefix}-api"
   autoscaling_group_name = "${local.name_prefix}-asg"
   alert_email            = var.alert_email
-  api_log_group_name     = "/ecs/${var.project}-api"
-  caddy_log_group_name   = "/${var.project}/caddy"
+  api_log_group_name     = "/ecs/${var.environment}-api"
+  caddy_log_group_name   = "/ecs/${var.environment}-caddy"
   tags                   = local.tags
 }
 
@@ -146,7 +145,6 @@ module "ecs" {
   api_log_group_name    = module.observability.api_log_group_name
   parameter_arns        = module.parameters.arns
   gateway_base_url      = var.gateway_base_url
-  gateway_widget_url    = var.gateway_widget_url
   gateway_public_key    = var.gateway_public_key
   tags                  = local.tags
 }

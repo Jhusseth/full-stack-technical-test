@@ -31,6 +31,7 @@ import {
 } from '../src/modules/transactions/application/ports/transaction.repository.port';
 import {
   PAYMENT_GATEWAY,
+  type ChargeCardTokenCommand,
   type GatewayTransactionView,
   type PaymentGatewayPort,
 } from '../src/modules/transactions/application/ports/payment-gateway.port';
@@ -56,6 +57,7 @@ class InMemoryStore {
   sequence = 0;
   gatewayCalls = 0;
   gatewayMode: 'OK' | 'THROW' = 'OK';
+  lastCharge: ChargeCardTokenCommand | null = null;
   gatewayView: GatewayTransactionView = {
     id: 'gw-integration-1',
     status: 'APPROVED',
@@ -77,6 +79,7 @@ class InMemoryStore {
     this.sequence = 0;
     this.gatewayCalls = 0;
     this.gatewayMode = 'OK';
+    this.lastCharge = null;
     this.gatewayView = {
       id: 'gw-integration-1',
       status: 'APPROVED',
@@ -118,6 +121,7 @@ class InMemoryStore {
 
   customerRepo(): CustomerRepositoryPort {
     return {
+      findById: async (id) => this.customers.get(id) ?? null,
       findByEmail: async (email) =>
         [...this.customers.values()].find((c) => c.email === email) ?? null,
       upsertByEmail: async (data: UpsertCustomerData): Promise<UpsertCustomerResult> => {
@@ -254,6 +258,12 @@ class InMemoryStore {
         this.gatewayCalls += 1;
         if (this.gatewayMode === 'THROW') throw new Error('gateway down');
         return { ...this.gatewayView, id: gatewayTransactionId };
+      },
+      chargeWithToken: async (command: ChargeCardTokenCommand): Promise<GatewayTransactionView> => {
+        this.gatewayCalls += 1;
+        this.lastCharge = command;
+        if (this.gatewayMode === 'THROW') throw new Error('gateway down');
+        return { ...this.gatewayView };
       },
       void: async () => {
         this.gatewayCalls += 1;
@@ -443,9 +453,19 @@ describe('API HTTP (integración)', () => {
     });
   });
 
-  describe('flujo de transacción y pago con widget', () => {
+  describe('flujo de transacción y pago directo con tarjeta', () => {
+    const CARD_TOKEN = 'tok_stagtest_5113_1234567890abcdef';
+
+    function validCardBody() {
+      return { cardToken: CARD_TOKEN };
+    }
+
     async function createTransaction(key = IDEM_KEY, body = validTransactionBody()) {
       return authed().post('/api/v1/transactions').set('Idempotency-Key', key).send(body);
+    }
+
+    function pay(txId: string, body: object = validCardBody()) {
+      return authed().post(`/api/v1/transactions/${txId}/pay`).send(body);
     }
 
     function setGatewayView(
@@ -473,7 +493,7 @@ describe('API HTTP (integración)', () => {
       expect(response.body.title).toBe('Idempotency-Key inválida');
     });
 
-    it('crea PENDING con Location, recalcula importes, es idempotente y devuelve la config del widget con firma del servidor', async () => {
+    it('crea PENDING con Location, recalcula importes, es idempotente y no expone secretos', async () => {
       const body = { ...validTransactionBody(), totalCents: 1 };
       const created = await createTransaction('idem-flow-0001', body);
       expect(created.status).toBe(201);
@@ -487,25 +507,13 @@ describe('API HTTP (integración)', () => {
         currency: 'COP',
       });
       expect(created.body).not.toHaveProperty('idempotencyKey');
-
-      const expectedSignature = createHash('sha256')
-        .update(`${created.body.reference}51800000COPintegrity_test_placeholder`)
-        .digest('hex');
-      expect(created.body.widget).toEqual({
-        scriptUrl: process.env.PAYMENT_GATEWAY_WIDGET_URL,
-        publicKey: process.env.PAYMENT_GATEWAY_PUBLIC_KEY,
-        currency: 'COP',
-        amountInCents: 51_800_000,
-        reference: created.body.reference,
-        signatureIntegrity: expectedSignature,
-      });
-      // La config pública nunca expone secretos
-      expect(JSON.stringify(created.body.widget)).not.toContain('integrity_test_placeholder');
+      expect(created.body).not.toHaveProperty('widget');
+      expect(JSON.stringify(created.body)).not.toContain('integrity_test_placeholder');
+      expect(JSON.stringify(created.body)).not.toContain('prv_test_placeholder');
 
       const replay = await createTransaction('idem-flow-0001', validTransactionBody());
       expect(replay.status).toBe(200);
       expect(replay.body.id).toBe(created.body.id);
-      expect(replay.body.widget.signatureIntegrity).toBe(expectedSignature);
 
       const reused = await createTransaction('idem-flow-0001', {
         ...validTransactionBody(),
@@ -513,6 +521,112 @@ describe('API HTTP (integración)', () => {
       });
       expect(reused.status).toBe(409);
       expect(reused.body.title).toBe('Idempotency-Key reutilizada');
+    });
+
+    it('pago directo con tarjeta APPROVED: llama al API de la pasarela con firma del servidor, descuenta stock y asigna entrega', async () => {
+      const stockBefore = store.products.get(PRODUCT_ID)!.stock;
+      const created = await createTransaction('idem-flow-0020');
+      const txId = created.body.id;
+      setGatewayView(created.body, { cardBrand: 'VISA', cardLast4: '4242' });
+
+      const expectedSignature = createHash('sha256')
+        .update(`${created.body.reference}51800000COPintegrity_test_placeholder`)
+        .digest('hex');
+
+      const paid = await pay(txId, { cardToken: CARD_TOKEN, installments: 3 });
+      expect(paid.status).toBe(200);
+      expect(paid.body).toMatchObject({
+        status: 'APPROVED',
+        cardBrand: 'VISA',
+        cardLast4: '4242',
+      });
+      expect(store.lastCharge).toEqual({
+        reference: created.body.reference,
+        amountCents: 51_800_000,
+        currency: 'COP',
+        signatureIntegrity: expectedSignature,
+        customer: { email: 'cliente@correo.com', fullName: 'Ana Pérez', phone: '+573001112233' },
+        cardToken: CARD_TOKEN,
+        installments: 3,
+      });
+      expect(store.products.get(PRODUCT_ID)!.stock).toBe(stockBefore - 2);
+      expect(store.deliveries.get(txId)!.status).toBe('ASSIGNED');
+      expect(store.transactions.get(txId)!.gatewayTransactionId).toBe('gw-integration-1');
+      expect(store.gatewayCalls).toBe(1);
+
+      const again = await pay(txId);
+      expect(again.status).toBe(409);
+      expect(again.body.title).toBe('Transacción ya procesada');
+      expect(store.gatewayCalls).toBe(1);
+    });
+
+    it('pago con tarjeta: exige un token válido y rechaza datos de tarjeta en claro (400) sin llamar a la pasarela', async () => {
+      const created = await createTransaction('idem-flow-0021');
+      const invalidToken = await pay(created.body.id, { cardToken: '4242 4242 4242 4242' });
+      expect(invalidToken.status).toBe(400);
+      expect(invalidToken.body.title).toBe('Solicitud inválida');
+      expect(invalidToken.body.errors._).toBeDefined();
+
+      const tooManyInstallments = await pay(created.body.id, {
+        cardToken: CARD_TOKEN,
+        installments: 40,
+      });
+      expect(tooManyInstallments.status).toBe(400);
+
+      // Los datos de tarjeta en claro ya no forman parte del contrato: el whitelist los rechaza.
+      const rawCard = await pay(created.body.id, {
+        card: {
+          number: '4242424242424242',
+          expMonth: '12',
+          expYear: '2035',
+          cvc: '123',
+          cardHolder: 'Ana Pérez',
+        },
+      });
+      expect(rawCard.status).toBe(400);
+      expect(JSON.stringify(rawCard.body)).not.toContain('4242424242424242');
+
+      const missing = await pay(MISSING_ID);
+      expect(missing.status).toBe(404);
+      expect(missing.body.title).toBe('Transacción no encontrada');
+      expect(store.gatewayCalls).toBe(0);
+    });
+
+    it('GET /gateway/config expone solo la URL de tokens y la llave pública, nunca secretos', async () => {
+      const response = await authed().get('/api/v1/gateway/config');
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        tokenizeUrl: `${process.env.PAYMENT_GATEWAY_BASE_URL}/tokens/cards`,
+        publicKey: process.env.PAYMENT_GATEWAY_PUBLIC_KEY,
+      });
+      const raw = JSON.stringify(response.body);
+      expect(raw).not.toContain(process.env.PAYMENT_GATEWAY_PRIVATE_KEY!);
+      expect(raw).not.toContain(process.env.PAYMENT_GATEWAY_INTEGRITY_SECRET!);
+      expect(raw).not.toContain(process.env.PAYMENT_GATEWAY_EVENTS_SECRET!);
+    });
+
+    it('pago con tarjeta rechazado → 200 DECLINED sin tocar stock; pasarela caída → 502 y queda PENDING', async () => {
+      const stockBefore = store.products.get(PRODUCT_ID)!.stock;
+      const declinedTx = await createTransaction('idem-flow-0022');
+      setGatewayView(declinedTx.body, {
+        status: 'DECLINED',
+        statusMessage: 'Fondos insuficientes',
+      });
+      const declined = await pay(declinedTx.body.id);
+      expect(declined.status).toBe(200);
+      expect(declined.body).toMatchObject({
+        status: 'DECLINED',
+        failureReason: 'Fondos insuficientes',
+      });
+      expect(store.products.get(PRODUCT_ID)!.stock).toBe(stockBefore);
+
+      const downTx = await createTransaction('idem-flow-0023');
+      store.gatewayMode = 'THROW';
+      const down = await pay(downTx.body.id);
+      expect(down.status).toBe(502);
+      expect(down.body.title).toBe('Pasarela no disponible');
+      const after = await authed().get(`/api/v1/transactions/${downTx.body.id}`);
+      expect(after.body.status).toBe('PENDING');
     });
 
     it('devuelve 400, 404 y 409 de negocio con ProblemDetail', async () => {
@@ -574,7 +688,7 @@ describe('API HTTP (integración)', () => {
       setGatewayView(created.body);
       const confirmed = await confirm(created.body.id);
       expect(confirmed.status).toBe(200);
-      expect(confirmed.body).toMatchObject({ status: 'APPROVED', widget: null });
+      expect(confirmed.body).toMatchObject({ status: 'APPROVED' });
       expect(store.products.get(PRODUCT_ID)!.stock).toBe(stockA - 2);
       expect(store.products.get(SECOND_PRODUCT_ID)!.stock).toBe(stockB - 1);
       expect(store.gatewayCalls).toBe(1);
@@ -592,12 +706,13 @@ describe('API HTTP (integración)', () => {
       expect(response.body).toMatchObject({ title: 'Stock insuficiente' });
     });
 
-    it('GET /transactions/:id devuelve la transacción con widget si PENDING (o 404)', async () => {
+    it('GET /transactions/:id devuelve la transacción PENDING (o 404)', async () => {
       const created = await createTransaction('idem-flow-0005');
       const found = await authed().get(`/api/v1/transactions/${created.body.id}`);
       expect(found.status).toBe(200);
       expect(found.body.reference).toMatch(/^CHK-\d{8}-\d{6}$/);
-      expect(found.body.widget).toMatchObject({ reference: found.body.reference, currency: 'COP' });
+      expect(found.body).toMatchObject({ status: 'PENDING', currency: 'COP' });
+      expect(found.body).not.toHaveProperty('widget');
 
       const missing = await authed().get(`/api/v1/transactions/${MISSING_ID}`);
       expect(missing.status).toBe(404);
@@ -618,7 +733,6 @@ describe('API HTTP (integración)', () => {
       expect(confirmed.status).toBe(200);
       expect(confirmed.body).toMatchObject({
         status: 'APPROVED',
-        widget: null,
         cardBrand: null,
         cardLast4: null,
       });
@@ -658,7 +772,6 @@ describe('API HTTP (integración)', () => {
       expect(response.body).toMatchObject({
         status: 'DECLINED',
         failureReason: 'Fondos insuficientes',
-        widget: null,
       });
       expect(store.products.get(PRODUCT_ID)!.stock).toBe(stockBefore);
     });
@@ -669,7 +782,6 @@ describe('API HTTP (integración)', () => {
       const response = await confirm(created.body.id);
       expect(response.status).toBe(200);
       expect(response.body.status).toBe('PENDING');
-      expect(response.body.widget).not.toBeNull();
     });
 
     it('pasarela caída → 502 GATEWAY_UNAVAILABLE y la transacción queda PENDING', async () => {

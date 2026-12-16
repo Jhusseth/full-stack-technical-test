@@ -1,0 +1,1539 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Checkout Platform — stack único: red (VPC/subred/SG), SSM Parameter Store,
+  bucket S3 de la SPA, observabilidad (logs/SNS/alarmas/dashboard), host EC2
+  (EIP/ASG/Caddy), CloudFront (OAC + cabeceras OWASP), ECR y ECS (modo host).
+
+Parameters:
+  Project:
+    Type: String
+    Default: checkout-platform
+    Description: Prefijo del proyecto
+
+  Environment:
+    Type: String
+    Default: prod
+    Description: Nombre del entorno
+
+  Owner:
+    Type: String
+    Default: jhusseth
+    Description: Responsable de los recursos
+
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-1a
+    Description: Zona de disponibilidad de la instancia
+
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    Description: Tipo de instancia EC2 del backend
+
+  PriceClass:
+    Type: String
+    Default: PriceClass_100
+    AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
+    Description: Clase de precio de CloudFront (menor costo - Norteamérica/Europa)
+
+  ImageTag:
+    Type: String
+    Default: bootstrap
+    Description: Etiqueta inmutable de la imagen de la API en ECR (la actualiza cd-backend con el SHA)
+
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: Correo opcional para suscribir a las alarmas SNS
+
+  CloudFrontPrefixListId:
+    Type: String
+    Default: ''
+    Description: >-
+      Opcional. ID del prefix list administrado
+      com.amazonaws.global.cloudfront.origin-facing en la región del stack.
+      Si se deja vacío se toma del Mappings por región.
+
+  GatewayBaseUrl:
+    Type: String
+    Default: https://sandbox.example.invalid/v1
+    Description: URL base de la pasarela de pagos
+
+  GatewayPublicKey:
+    Type: String
+    Default: pub_test_placeholder
+    Description: Llave pública de la pasarela de pagos
+
+  DatabaseUrl:
+    Type: String
+    NoEcho: true
+    Default: postgresql://REPLACE_USER:REPLACE_PASSWORD@REPLACE_HOST:5432/checkout?sslmode=require
+    Description: DATABASE_URL de Prisma Postgres con SSL obligatorio
+
+  GatewayPrivateKey:
+    Type: String
+    NoEcho: true
+    Default: prv_test_placeholder
+    Description: Llave privada de la pasarela de pagos (SecureString)
+
+  GatewayIntegritySecret:
+    Type: String
+    NoEcho: true
+    Default: integrity_test_placeholder
+    Description: Secreto de integridad de la pasarela (SecureString)
+
+  GatewayEventsSecret:
+    Type: String
+    NoEcho: true
+    Default: events_test_placeholder
+    Description: Secreto de eventos de la pasarela (SecureString)
+
+  OriginSecret:
+    Type: String
+    NoEcho: true
+    Default: REPLACE_WITH_AT_LEAST_32_RANDOM_CHARS
+    AllowedPattern: '.{32,}'
+    ConstraintDescription: origin_secret debe tener al menos 32 caracteres aleatorios.
+    Description: Secreto del header X-Origin-Verify (32+ bytes aleatorios, p. ej. openssl rand -hex 32)
+
+Mappings:
+  # IDs del prefix list administrado com.amazonaws.global.cloudfront.origin-facing
+  # por región (se pueden sobrescribir con el parámetro CloudFrontPrefixListId).
+  CloudFrontOriginPrefixList:
+    us-east-1:
+      PrefixListId: pl-63a5400e
+    us-east-2:
+      PrefixListId: pl-63a5400a
+    us-west-1:
+      PrefixListId: pl-63a5400c
+    us-west-2:
+      PrefixListId: pl-63a54006
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
+  HasCloudFrontPrefixListId: !Not [!Equals [!Ref CloudFrontPrefixListId, '']]
+
+Resources:
+  # ───────────────────────────────────────────────────────────────────────────
+  # Red: VPC, una subred pública, IGW y SG del backend (80 solo desde CloudFront).
+  # ───────────────────────────────────────────────────────────────────────────
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-vpc'
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-igw'
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Ref AvailabilityZone
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-public'
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-public-rt'
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  # Security Group del backend:
+  # - Puerto 80 SOLO desde el prefijo de CloudFront (origen http-only:80).
+  # - Sin puerto 22: el acceso administrativo es por SSM Session Manager.
+  # - Salida abierta: pasarela de pagos, Prisma Postgres, ECR, SSM, CloudWatch y S3.
+  BackendSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub '${Environment}-${Project}-backend-origin'
+      GroupDescription: 'Origen API: HTTP 80 solo desde CloudFront; sin SSH'
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - Description: 'HTTP desde CloudFront origin-facing (Caddy/NestJS)'
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourcePrefixListId: !If
+            - HasCloudFrontPrefixListId
+            - !Ref CloudFrontPrefixListId
+            - !FindInMap [CloudFrontOriginPrefixList, !Ref 'AWS::Region', PrefixListId]
+      SecurityGroupEgress:
+        - Description: 'Salida HTTPS/DNS para dependencias'
+          IpProtocol: '-1'
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-backend-origin'
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Secretos y configuración en SSM Parameter Store (SecureString con KMS de AWS).
+  # ───────────────────────────────────────────────────────────────────────────
+  # CloudFormation no soporta Type: SecureString en AWS::SSM::Parameter.
+  # Un custom resource (Lambda) crea/actualiza/elimina los parámetros cifrados.
+  SecureParameterFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Environment}-${Project}-secure-ssm-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: !Sub '${Environment}-${Project}-secure-ssm-inline'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:PutParameter
+                  - ssm:DeleteParameter
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/*'
+              - Effect: Allow
+                Action:
+                  - kms:Encrypt
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource:
+                  - !Sub 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  SecureParameterFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${Environment}-${Project}-secure-parameter'
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt SecureParameterFunctionRole.Arn
+      Timeout: 60
+      Code:
+        ZipFile: |
+          import json
+          import urllib.request
+          import boto3
+
+
+          def send(event, context, status, data=None, physical_id=None):
+              body = json.dumps({
+                  "Status": status,
+                  "Reason": "Ver logs de la funcion",
+                  "PhysicalResourceId": physical_id or event.get("PhysicalResourceId") or "pending",
+                  "StackId": event["StackId"],
+                  "RequestId": event["RequestId"],
+                  "LogicalResourceId": event["LogicalResourceId"],
+                  "Data": data or {},
+              }).encode("utf-8")
+              req = urllib.request.Request(
+                  event["ResponseURL"],
+                  data=body,
+                  method="PUT",
+                  headers={"Content-Type": "", "Content-Length": str(len(body))},
+              )
+              urllib.request.urlopen(req)
+
+
+          def handler(event, context):
+              ssm = boto3.client("ssm")
+              props = event["ResourceProperties"]
+              name = props["Name"]
+              if event["RequestType"] == "Delete":
+                  try:
+                      ssm.delete_parameter(Name=name)
+                  except ssm.exceptions.ParameterNotFound:
+                      pass
+                  send(event, context, "SUCCESS", physical_id=name)
+                  return
+              try:
+                  ssm.put_parameter(
+                      Name=name,
+                      Description=props.get("Description", ""),
+                      Type="SecureString",
+                      KeyId=props.get("KeyId", "alias/aws/ssm"),
+                      Value=props["Value"],
+                      Overwrite=True,
+                  )
+              except Exception as exc:
+                  send(event, context, "FAILED", physical_id=name if event.get("PhysicalResourceId") else "pending")
+                  raise exc
+              send(event, context, "SUCCESS", data={"Name": name}, physical_id=name)
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  DatabaseUrlParameter:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt SecureParameterFunction.Arn
+      Name: !Sub '/${Environment}/database-url'
+      Description: Checkout Platform — database-url (SecureString)
+      KeyId: alias/aws/ssm
+      Value: !Ref DatabaseUrl
+
+  GatewayPrivateKeyParameter:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt SecureParameterFunction.Arn
+      Name: !Sub '/${Environment}/gateway/private-key'
+      Description: Checkout Platform — gateway/private-key (SecureString)
+      KeyId: alias/aws/ssm
+      Value: !Ref GatewayPrivateKey
+
+  GatewayIntegritySecretParameter:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt SecureParameterFunction.Arn
+      Name: !Sub '/${Environment}/gateway/integrity-secret'
+      Description: Checkout Platform — gateway/integrity-secret (SecureString)
+      KeyId: alias/aws/ssm
+      Value: !Ref GatewayIntegritySecret
+
+  GatewayEventsSecretParameter:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt SecureParameterFunction.Arn
+      Name: !Sub '/${Environment}/gateway/events-secret'
+      Description: Checkout Platform — gateway/events-secret (SecureString)
+      KeyId: alias/aws/ssm
+      Value: !Ref GatewayEventsSecret
+
+  OriginSecretParameter:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt SecureParameterFunction.Arn
+      Name: !Sub '/${Environment}/origin-secret'
+      Description: Checkout Platform — origin-secret (SecureString)
+      KeyId: alias/aws/ssm
+      Value: !Ref OriginSecret
+
+  GatewayPublicKeyParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/${Environment}/gateway/public-key'
+      Description: Checkout Platform — gateway/public-key
+      Type: String
+      Value: !Ref GatewayPublicKey
+      Tags:
+        project: !Ref Project
+        environment: !Ref Environment
+        owner: !Ref Owner
+        managed_by: cloudformation
+
+  GatewayBaseUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/${Environment}/gateway/base-url'
+      Description: Checkout Platform — gateway/base-url
+      Type: String
+      Value: !Ref GatewayBaseUrl
+      Tags:
+        project: !Ref Project
+        environment: !Ref Environment
+        owner: !Ref Owner
+        managed_by: cloudformation
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # SPA: bucket S3 privado (cifrado, versionado, sin acceso público).
+  # ───────────────────────────────────────────────────────────────────────────
+  SpaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub '${Environment}-${Project}-spa-${AWS::AccountId}-frontend'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            Prefix: ''
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 14
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [GET, HEAD]
+            AllowedOrigins: ['*']
+            AllowedHeaders: ['*']
+            MaxAge: 3600
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-spa-${AWS::AccountId}-frontend'
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  SpaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SpaBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipalReadOnly
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${SpaBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Observabilidad: log groups (retención 30 días), SNS, alarmas y dashboard.
+  # ───────────────────────────────────────────────────────────────────────────
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${Environment}-api'
+      RetentionInDays: 30
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  CaddyLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${Environment}-caddy'
+      RetentionInDays: 30
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${Environment}-${Project}-alerts'
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # Filtro de métrica sobre los logs JSON de la API (pino-http): errores 5xx.
+  Api5xxMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterName: !Sub '${Environment}-${Project}-api-5xx'
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '{ $.res.statusCode >= 500 }'
+      MetricTransformations:
+        - MetricName: Api5xxErrors
+          MetricNamespace: CheckoutPlatform
+          MetricValue: '1'
+          DefaultValue: 0
+          Unit: Count
+
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Environment}-${Project}-api-5xx-high'
+      AlarmDescription: Más de 10 respuestas 5xx en 5 minutos
+      ComparisonOperator: GreaterThanThreshold
+      EvaluationPeriods: 1
+      MetricName: Api5xxErrors
+      Namespace: CheckoutPlatform
+      Period: 300
+      Statistic: Sum
+      Threshold: 10
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  EcsCpuHighAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Environment}-${Project}-ecs-cpu-high'
+      AlarmDescription: CPU del servicio ECS > 80% sostenido 15 minutos
+      ComparisonOperator: GreaterThanThreshold
+      EvaluationPeriods: 3
+      MetricName: CPUUtilization
+      Namespace: AWS/ECS
+      Period: 300
+      Statistic: Average
+      Threshold: 80
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref EcsCluster
+        - Name: ServiceName
+          Value: !Sub '${Environment}-${Project}-api'
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  AsgInServiceLowAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Environment}-${Project}-asg-instances-low'
+      AlarmDescription: Menos de 1 instancia sana en el Auto Scaling Group
+      ComparisonOperator: LessThanThreshold
+      EvaluationPeriods: 2
+      MetricName: GroupInServiceInstances
+      Namespace: AWS/AutoScaling
+      Period: 60
+      Statistic: Average
+      Threshold: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      Dimensions:
+        - Name: AutoScalingGroupName
+          Value: !Ref BackendAsg
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  InstanceCpuHighAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Environment}-${Project}-instance-cpu-high'
+      AlarmDescription: CPU de la instancia t3.micro > 85% sostenido 15 minutos
+      ComparisonOperator: GreaterThanThreshold
+      EvaluationPeriods: 3
+      MetricName: CPUUtilization
+      Namespace: AWS/EC2
+      Period: 300
+      Statistic: Average
+      Threshold: 85
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      Dimensions:
+        - Name: AutoScalingGroupName
+          Value: !Ref BackendAsg
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  InstanceCpuCreditLowAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Environment}-${Project}-instance-cpu-credit-low'
+      AlarmDescription: Créditos de CPU de la instancia t3 agotándose (< 100)
+      ComparisonOperator: LessThanThreshold
+      EvaluationPeriods: 2
+      MetricName: CPUCreditBalance
+      Namespace: AWS/EC2
+      Period: 300
+      Statistic: Average
+      Threshold: 100
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      Dimensions:
+        - Name: AutoScalingGroupName
+          Value: !Ref BackendAsg
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${Environment}-${Project}-overview'
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "API 5xx y CPU ECS",
+                "region": "${AWS::Region}",
+                "view": "timeSeries",
+                "metrics": [
+                  ["CheckoutPlatform", "Api5xxErrors", { "stat": "Sum", "label": "Errores 5xx" }],
+                  ["AWS/ECS", "CPUUtilization", "ClusterName", "${EcsCluster}", "ServiceName", "${Environment}-${Project}-api", { "stat": "Average", "label": "CPU ECS" }]
+                ],
+                "period": 300
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Instancias y créditos de CPU",
+                "region": "${AWS::Region}",
+                "view": "timeSeries",
+                "metrics": [
+                  ["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", "${BackendAsg}", { "stat": "Average", "label": "Instancias sanas" }],
+                  ["AWS/EC2", "CPUCreditBalance", "AutoScalingGroupName", "${BackendAsg}", { "stat": "Average", "label": "Créditos CPU" }]
+                ],
+                "period": 300
+              }
+            },
+            {
+              "type": "log",
+              "x": 0,
+              "y": 6,
+              "width": 24,
+              "height": 6,
+              "properties": {
+                "title": "Últimos errores de la API",
+                "region": "${AWS::Region}",
+                "query": "SOURCE '${ApiLogGroup}' | fields @timestamp, level, msg, route, status | filter level = 'error' | sort @timestamp desc | limit 20",
+                "view": "table"
+              }
+            }
+          ]
+        }
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Cómputo: EIP + EC2 t3.micro (ASG 1/1) con Caddy en HTTP:80 y agente ECS.
+  # ───────────────────────────────────────────────────────────────────────────
+  BackendEip:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-eip'
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Environment}-${Project}-instance-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: !Sub '${Environment}-${Project}-instance-inline'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AssociateOwnEip
+                Effect: Allow
+                Action:
+                  - ec2:AssociateAddress
+                  - ec2:DescribeAddresses
+                Resource:
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:*:elastic-ip/${BackendEip.AllocationId}'
+                  - '*'
+                Condition:
+                  StringEquals:
+                    'ec2:ResourceTag/Name': !Sub '${Environment}-${Project}-eip'
+              - Sid: ReadOriginSecret
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/origin-secret'
+              - Sid: DecryptSsmParameter
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub 'arn:aws:kms:${AWS::Region}:*:alias/aws/ssm'
+              - Sid: DescribeOwnInstance
+                Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: '*'
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub '${Environment}-${Project}-instance-profile'
+      Roles:
+        - !Ref InstanceRole
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub '${Environment}-${Project}-lt'
+      LaunchTemplateData:
+        ImageId: '{{resolve:ssm:/aws/service/ecs/optimized-ami/amazon-linux-2023/recommended/image_id}}'
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Arn: !GetAtt InstanceProfile.Arn
+        SecurityGroupIds:
+          - !Ref BackendSecurityGroup
+        # Créditos estándar (no ilimitados) para evitar cobros extra por ráfaga en t3.
+        CreditSpecification:
+          CpuCredits: standard
+        # IMDSv2 obligatorio (mitiga SSRF contra el servicio de metadatos).
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 2
+          InstanceMetadataTags: disabled
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 20
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            # User-data de la instancia backend (se ejecuta como root al arrancar).
+            set -euo pipefail
+
+            export AWS_REGION="${AWS::Region}"
+            export AWS_DEFAULT_REGION="${AWS::Region}"
+
+            # 1) Asociar la IP elástica a esta instancia (la IP y el DNS no cambian al reemplazarla).
+            TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+            INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+            aws ec2 associate-address --region "$AWS_REGION" --instance-id "$INSTANCE_ID" --allocation-id "${BackendEip.AllocationId}" --allow-reassociation
+
+            # 2) Registrar la instancia en el cluster ECS.
+            echo "ECS_CLUSTER=${EcsCluster}" > /etc/ecs/ecs.config
+            systemctl enable --now ecs || true
+
+            # 3) Instalar Caddy y el agente de CloudWatch.
+            dnf install -y caddy amazon-cloudwatch-agent
+            mkdir -p /var/log/caddy
+            chown -R caddy:caddy /var/log/caddy
+            chmod 750 /var/log/caddy
+
+            # 4) Secreto X-Origin-Verify desde SSM (nunca queda en el user-data ni en el repo).
+            mkdir -p /etc/caddy/private
+            aws ssm get-parameter \
+              --name "${OriginSecretParameter}" \
+              --with-decryption \
+              --query 'Parameter.Value' \
+              --output text | tr -d '\n' > /etc/caddy/private/origin-secret
+            chown root:caddy /etc/caddy/private/origin-secret
+            chmod 440 /etc/caddy/private/origin-secret
+
+            # 5) Caddy escucha SOLO en el puerto 80:
+            #    - Rechaza con 403 cualquier petición sin el X-Origin-Verify correcto (1.ª capa).
+            #    - Hace reverse_proxy a NestJS en 127.0.0.1:3000 (puerto no expuesto en el SG).
+            #    - Access log JSON para CloudWatch; sin cabecera Server.
+            cat > /etc/caddy/Caddyfile <<'CADDY'
+            {
+            	admin off
+            	auto_https off
+            }
+
+            :80 {
+            	@missing not header X-Origin-Verify {file./etc/caddy/private/origin-secret}
+            	respond @missing "Forbidden" 403
+
+            	header {
+            		-Server
+            	}
+
+            	reverse_proxy 127.0.0.1:3000 {
+            		header_up X-Real-IP {remote_host}
+            	}
+
+            	log {
+            		output file /var/log/caddy/access.log {
+            			roll_size 10mb
+            			roll_keep 5
+            		}
+            		format json
+            	}
+            }
+            CADDY
+
+            caddy validate --config /etc/caddy/Caddyfile
+            systemctl enable --now caddy
+            systemctl reload caddy || systemctl restart caddy
+
+            # 6) Agente de CloudWatch: access log de Caddy + métricas de memoria/disco.
+            cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'CW'
+            {
+              "agent": { "metrics_collection_interval": 60 },
+              "logs": {
+                "logs_collected": {
+                  "files": {
+                    "collect_list": [
+                      {
+                        "file_path": "/var/log/caddy/access.log",
+                        "log_group_name": "${CaddyLogGroup}",
+                        "log_stream_name": "{instance_id}"
+                      }
+                    ]
+                  }
+                }
+              },
+              "metrics": {
+                "metrics_collected": {
+                  "mem": { "measurement": ["mem_used_percent"] },
+                  "disk": { "measurement": ["used_percent"], "resources": ["/"] }
+                }
+              }
+            }
+            CW
+
+            systemctl enable --now amazon-cloudwatch-agent
+            /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+              -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json || true
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: Name
+                Value: !Sub '${Environment}-${Project}-backend'
+              - Key: project
+                Value: !Ref Project
+              - Key: environment
+                Value: !Ref Environment
+              - Key: owner
+                Value: !Ref Owner
+              - Key: managed_by
+                Value: cloudformation
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags:
+            - Key: project
+              Value: !Ref Project
+            - Key: environment
+              Value: !Ref Environment
+            - Key: owner
+              Value: !Ref Owner
+            - Key: managed_by
+              Value: cloudformation
+
+  BackendAsg:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 0
+        MaxBatchSize: 1
+        PauseTime: PT0S
+    Properties:
+      AutoScalingGroupName: !Sub '${Environment}-${Project}-asg'
+      MinSize: '1'
+      MaxSize: '1'
+      DesiredCapacity: '1'
+      VPCZoneIdentifier:
+        - !Ref PublicSubnet
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 120
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-${Project}-backend'
+          PropagateAtLaunch: true
+        - Key: project
+          Value: !Ref Project
+          PropagateAtLaunch: true
+        - Key: environment
+          Value: !Ref Environment
+          PropagateAtLaunch: true
+        - Key: owner
+          Value: !Ref Owner
+          PropagateAtLaunch: true
+        - Key: managed_by
+          Value: cloudformation
+          PropagateAtLaunch: true
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Edge: CloudFront con dos orígenes (S3 con OAC y API HTTP:80) + cabeceras OWASP.
+  # ───────────────────────────────────────────────────────────────────────────
+  # OAC: CloudFront firma con SigV4 sus peticiones al bucket privado de la SPA.
+  SpaOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${Environment}-${Project}-spa-oac'
+        Description: OAC para el bucket privado de la SPA
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # Política que reenvía al origen solo lo necesario (sin Host): Idempotency-Key, X-Request-Id, etc.
+  ApiOriginRequestPolicy:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: !Sub '${Environment}-${Project}-api-origin-request'
+        Comment: Cabeceras necesarias para la API; sin Host ni cookies
+        HeadersConfig:
+          HeaderBehavior: whitelist
+          Headers:
+            - Idempotency-Key
+            - X-Request-Id
+            - Content-Type
+            - Accept
+            - Authorization
+            - X-Gateway-Signature
+        CookiesConfig:
+          CookieBehavior: none
+        QueryStringsConfig:
+          QueryStringBehavior: none
+
+  # Política de cabeceras de seguridad (OWASP Top 10 2025).
+  SecurityHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub '${Environment}-${Project}-security-headers'
+        Comment: HSTS, CSP, nosniff, DENY frame, referrer, permisos, COOP y CORP
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: true
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 63072000
+            IncludeSubdomains: true
+            Preload: true
+            Override: true
+          XSSProtection:
+            Protection: false
+            Override: true
+        CustomHeadersConfig:
+          Items:
+            - Header: Permissions-Policy
+              Value: "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+              Override: true
+            - Header: Cross-Origin-Opener-Policy
+              Value: same-origin
+              Override: true
+            - Header: Cross-Origin-Resource-Policy
+              Value: same-origin
+              Override: true
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        IPV6Enabled: true
+        Comment: !Sub '${Environment}-${Project} — SPA y API en el mismo origen'
+        DefaultRootObject: index.html
+        PriceClass: !Ref PriceClass
+        HttpVersion: http2and3
+        # Origen 1: SPA en S3 privado (OAC).
+        Origins:
+          - Id: spa-s3
+            DomainName: !GetAtt SpaBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SpaOriginAccessControl.Id
+          # Origen 2: API en la IP elástica, HTTP puerto 80.
+          # El SG del backend solo acepta tráfico desde el prefijo de CloudFront y Caddy/NestJS
+          # exigen el header X-Origin-Verify que se inyecta aquí.
+          - Id: api-origin
+            DomainName: !Ref BackendEip
+            CustomOriginConfig:
+              HTTPPort: 80
+              HTTPSPort: 443
+              OriginProtocolPolicy: http-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 30
+              OriginKeepaliveTimeout: 5
+            OriginCustomHeaders:
+              - HeaderName: X-Origin-Verify
+                HeaderValue: !Ref OriginSecret
+        # /* → SPA (con caché). Políticas administradas por AWS:
+        # Managed-CachingOptimized: 658327ea-f89d-4fab-a63d-7e88639e58f6
+        DefaultCacheBehavior:
+          TargetOriginId: spa-s3
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD]
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+          Compress: true
+        # /api/* → API sin caché y con todas las cabeceras necesarias.
+        # Managed-CachingDisabled: b689b0a8-53d0-40ab-baf2-68738e296649
+        CacheBehaviors:
+          - PathPattern: '/api/*'
+            TargetOriginId: api-origin
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: b689b0a8-53d0-40ab-baf2-68738e296649
+            OriginRequestPolicyId: !Ref ApiOriginRequestPolicy
+            ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+            Compress: true
+        # Rutas de la SPA: SPA fallback a /index.html.
+        CustomErrorResponses:
+          - ErrorCode: 403
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+            ErrorCachingMinTTL: 10
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+            ErrorCachingMinTTL: 10
+        Restrictions:
+          GeoRestriction:
+            RestrictionType: none
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+          MinimumProtocolVersion: TLSv1.2_2021
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # ECR: repositorio inmutable con escaneo al subir imagen (A03/A08).
+  # ───────────────────────────────────────────────────────────────────────────
+  EcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${Environment}-${Project}-api'
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Eliminar imágenes sin etiqueta después de 7 días",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 7
+                },
+                "action": { "type": "expire" }
+              },
+              {
+                "rulePriority": 2,
+                "description": "Conservar solo las 10 imágenes más recientes",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 10
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # ECS (modo host, contenedor endurecido) y tarea de migraciones.
+  # ───────────────────────────────────────────────────────────────────────────
+  # Rol de ejecución: leer SOLO los parámetros /prod/*, descifrarlos y escribir logs.
+  EcsExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Environment}-${Project}-ecs-execution-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: !Sub '${Environment}-${Project}-ecs-execution-inline'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadParameters
+                Effect: Allow
+                Action: ssm:GetParameters
+                Resource:
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/private-key'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/integrity-secret'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/events-secret'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/origin-secret'
+                  - !GetAtt GatewayPublicKeyParameter.Arn
+                  - !GetAtt GatewayBaseUrlParameter.Arn
+              - Sid: DecryptParameters
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+              - Sid: WriteApiLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/${Environment}-api:*'
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  # Rol de la tarea: sin permisos de AWS (principio de mínimo privilegio).
+  EcsTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Environment}-${Project}-ecs-task-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub '${Environment}-${Project}-cluster'
+      # Container Insights desactivado por costo (métricas básicas de ECS son gratuitas).
+      ClusterSettings:
+        - Name: containerInsights
+          Value: disabled
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  EcsCapacityProvider:
+    Type: AWS::ECS::CapacityProvider
+    Properties:
+      Name: !Sub '${Environment}-${Project}-cp'
+      AutoScalingGroupProvider:
+        AutoScalingGroupArn: !Sub 'arn:aws:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${BackendAsg}'
+        ManagedTerminationProtection: DISABLED
+        ManagedScaling:
+          Status: DISABLED
+          TargetCapacity: 100
+          MinimumScalingStepSize: 1
+          MaximumScalingStepSize: 1
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  EcsClusterCapacityProviders:
+    Type: AWS::ECS::ClusterCapacityProviderAssociations
+    Properties:
+      Cluster: !Ref EcsCluster
+      CapacityProviders:
+        - !Ref EcsCapacityProvider
+      DefaultCapacityProviderStrategy:
+        - CapacityProvider: !Ref EcsCapacityProvider
+          Base: 1
+          Weight: 100
+
+  ApiTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${Environment}-${Project}-api'
+      RequiresCompatibilities: [EC2]
+      NetworkMode: host
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !GetAtt EcsExecutionRole.Arn
+      TaskRoleArn: !GetAtt EcsTaskRole.Arn
+      Volumes:
+        - Name: tmp
+      ContainerDefinitions:
+        # Contenedor endurecido: no root, filesystem raíz de solo lectura, sin privilegios extra.
+        - Name: api
+          Image: !Sub '${EcrRepository.RepositoryUri}:${ImageTag}'
+          Essential: true
+          ReadonlyRootFilesystem: true
+          User: '1001:1001'
+          Privileged: false
+          LinuxParameters:
+            InitProcessEnabled: true
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          PortMappings:
+            - ContainerPort: 3000
+              HostPort: 3000
+              Protocol: tcp
+          Environment:
+            - Name: NODE_ENV
+              Value: production
+            - Name: HOST
+              Value: 127.0.0.1
+            - Name: PORT
+              Value: '3000'
+            - Name: ORIGIN_VERIFY_ENABLED
+              Value: 'true'
+            - Name: ENABLE_DOCS
+              Value: 'false'
+            - Name: TRUST_PROXY
+              Value: '1'
+            - Name: LOG_LEVEL
+              Value: info
+            - Name: PAYMENT_GATEWAY_BASE_URL
+              Value: !Ref GatewayBaseUrl
+            - Name: PAYMENT_GATEWAY_PUBLIC_KEY
+              Value: !Ref GatewayPublicKey
+          Secrets:
+            - Name: DATABASE_URL
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
+            - Name: ORIGIN_SECRET
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/origin-secret'
+            - Name: PAYMENT_GATEWAY_PRIVATE_KEY
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/private-key'
+            - Name: PAYMENT_GATEWAY_INTEGRITY_SECRET
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/integrity-secret'
+            - Name: PAYMENT_GATEWAY_EVENTS_SECRET
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/events-secret'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ApiLogGroup
+              awslogs-region: !Ref 'AWS::Region'
+              awslogs-stream-prefix: api
+          StopTimeout: 30
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - 'wget -qO- http://127.0.0.1:3000/api/v1/health/liveness || exit 1'
+            Interval: 15
+            Timeout: 3
+            Retries: 3
+            StartPeriod: 20
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  # Tarea puntual de migraciones: `prisma migrate deploy` antes de actualizar el servicio.
+  MigrateTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${Environment}-${Project}-migrate'
+      RequiresCompatibilities: [EC2]
+      NetworkMode: host
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !GetAtt EcsExecutionRole.Arn
+      TaskRoleArn: !GetAtt EcsTaskRole.Arn
+      ContainerDefinitions:
+        - Name: migrate
+          Image: !Sub '${EcrRepository.RepositoryUri}:${ImageTag}'
+          Essential: true
+          Command:
+            - node
+            - node_modules/prisma/build/index.js
+            - migrate
+            - deploy
+          Environment:
+            - Name: NODE_ENV
+              Value: production
+          Secrets:
+            - Name: DATABASE_URL
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ApiLogGroup
+              awslogs-region: !Ref 'AWS::Region'
+              awslogs-stream-prefix: migrate
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+  EcsService:
+    Type: AWS::ECS::Service
+    DependsOn: EcsClusterCapacityProviders
+    Properties:
+      ServiceName: !Sub '${Environment}-${Project}-api'
+      Cluster: !Ref EcsCluster
+      TaskDefinition: !Ref ApiTaskDefinition
+      DesiredCount: 1
+      CapacityProviderStrategy:
+        - CapacityProvider: !Ref EcsCapacityProvider
+          Base: 1
+          Weight: 100
+      # Modo host: una sola tarea por instancia. Rolling con 0% mínimo para liberar el puerto 3000.
+      DeploymentConfiguration:
+        MaximumPercent: 100
+        MinimumHealthyPercent: 0
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      EnableExecuteCommand: false
+      PropagateTags: SERVICE
+      Tags:
+        - Key: project
+          Value: !Ref Project
+        - Key: environment
+          Value: !Ref Environment
+        - Key: owner
+          Value: !Ref Owner
+        - Key: managed_by
+          Value: cloudformation
+
+Outputs:
+  CloudFrontUrl:
+    Description: URL pública de la SPA y de la API (/api/v1)
+    Value: !Sub 'https://${Distribution.DomainName}'
+
+  ApiUrl:
+    Description: Base de la API a través de CloudFront
+    Value: !Sub 'https://${Distribution.DomainName}/api/v1'
+
+  CloudFrontDistributionId:
+    Value: !Ref Distribution
+
+  BackendEip:
+    Description: IP elástica del origen (solo acepta tráfico desde CloudFront en el puerto 80)
+    Value: !Ref BackendEip
+
+  SpaBucketName:
+    Value: !Ref SpaBucket
+
+  EcrRepositoryUrl:
+    Value: !GetAtt EcrRepository.RepositoryUri
+
+  EcsClusterName:
+    Value: !Sub '${Environment}-${Project}-cluster'
+
+  EcsServiceName:
+    Value: !Sub '${Environment}-${Project}-api'
+
+  MigrationTaskFamily:
+    Value: !Sub '${Environment}-${Project}-migrate'
+
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic

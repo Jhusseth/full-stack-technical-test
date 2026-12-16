@@ -21,7 +21,6 @@ export const envSchema = z
     ORIGIN_SECRET: z.string().min(16).optional(),
     ENABLE_DOCS: booleanString.default(false),
     PAYMENT_GATEWAY_BASE_URL: z.string().url(),
-    PAYMENT_GATEWAY_WIDGET_URL: z.string().url(),
     PAYMENT_GATEWAY_PUBLIC_KEY: z.string().min(1),
     PAYMENT_GATEWAY_PRIVATE_KEY: z.string().min(1),
     PAYMENT_GATEWAY_INTEGRITY_SECRET: z.string().min(1),
