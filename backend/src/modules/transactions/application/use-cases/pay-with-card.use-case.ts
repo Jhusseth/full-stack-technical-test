@@ -20,10 +20,13 @@ export interface PayWithCardCommand {
   transactionId: string;
   /** Token de tarjeta generado en el navegador con la llave pública de la pasarela. */
   cardToken: string;
+  /** Número de cuotas (1 a 36). Por defecto 1. */
+  installments?: number;
 }
 
 /** Los tokens de tarjeta de la pasarela tienen el formato `tok_<ambiente>_<…>`. */
 const CARD_TOKEN_PATTERN = /^tok_[A-Za-z0-9_]{4,251}$/;
+const MAX_INSTALLMENTS = 36;
 
 /**
  * Paga una transacción PENDING con un token de tarjeta llamando directamente al API de la
@@ -49,6 +52,15 @@ export class PayWithCardUseCase {
       return errAsync(
         validationError({
           cardToken: ['El token de la tarjeta no es válido. Vuelve a intentarlo.'],
+        }),
+      );
+    }
+
+    const installments = command.installments ?? 1;
+    if (!Number.isInteger(installments) || installments < 1 || installments > MAX_INSTALLMENTS) {
+      return errAsync(
+        validationError({
+          installments: ['El número de cuotas debe ser un entero entre 1 y 36.'],
         }),
       );
     }
@@ -88,6 +100,7 @@ export class PayWithCardUseCase {
                   phone: customer.phone,
                 },
                 cardToken,
+                installments,
               }),
               (): DomainError => ({ kind: 'GATEWAY_UNAVAILABLE' }),
             )

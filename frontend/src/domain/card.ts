@@ -65,6 +65,24 @@ export function formatCardNumber(value: string): string {
   return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
 }
 
+/** Formatea el vencimiento como MM/AA mientras se escribe (máximo 4 dígitos). */
+export function formatExpiry(value: string): string {
+  const digits = onlyDigits(value).slice(0, 4);
+  if (digits.length <= 2) {
+    return digits;
+  }
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
+/** Descompone un vencimiento MM/AA (o MM/AAAA) en mes y año. */
+export function parseExpiry(expiry: string): { expMonth: string; expYear: string } {
+  const digits = onlyDigits(expiry);
+  return {
+    expMonth: digits.slice(0, 2),
+    expYear: digits.slice(2),
+  };
+}
+
 export function brandLabel(brand: CardBrand): 'Visa' | 'Mastercard' | null {
   if (brand === 'VISA') {
     return 'Visa';

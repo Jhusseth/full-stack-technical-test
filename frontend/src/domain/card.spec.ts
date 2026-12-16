@@ -2,9 +2,11 @@ import {
   brandLabel,
   detectCardBrand,
   formatCardNumber,
+  formatExpiry,
   luhnValid,
   normalizeCard,
   onlyDigits,
+  parseExpiry,
 } from './card';
 import { isExpiryInFuture } from '../features/checkout/schemas';
 
@@ -43,6 +45,21 @@ describe('dominio de tarjeta (frontend)', () => {
     expect(formatCardNumber('4242424242424242')).toBe('4242 4242 4242 4242');
     expect(formatCardNumber('4242-4242 abc 42')).toBe('4242 4242 42');
     expect(formatCardNumber('1'.repeat(30))).toBe('1111 1111 1111 1111 111');
+  });
+
+  it('formatExpiry auto-inserta la barra y limita a MM/AA', () => {
+    expect(formatExpiry('1230')).toBe('12/30');
+    expect(formatExpiry('123')).toBe('12/3');
+    expect(formatExpiry('12')).toBe('12');
+    expect(formatExpiry('1')).toBe('1');
+    expect(formatExpiry('12/30')).toBe('12/30');
+    expect(formatExpiry('12/30/99')).toBe('12/30');
+    expect(formatExpiry('ab12cd30')).toBe('12/30');
+  });
+
+  it('parseExpiry descompone MM/AA en mes y año', () => {
+    expect(parseExpiry('12/30')).toEqual({ expMonth: '12', expYear: '30' });
+    expect(parseExpiry('07/2035')).toEqual({ expMonth: '07', expYear: '2035' });
   });
 
   it('brandLabel solo etiqueta VISA y MasterCard', () => {

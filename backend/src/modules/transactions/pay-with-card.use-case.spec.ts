@@ -179,8 +179,40 @@ describe('PayWithCardUseCase (token de tarjeta)', () => {
         phone: '+573001112233',
       },
       cardToken: VALID_TOKEN,
+      installments: 1,
     });
   });
+
+  it('envía a la pasarela el número de cuotas elegido por el usuario', async () => {
+    const { useCase, chargeWithToken } = setup();
+    const result = await useCase.execute({
+      transactionId: TRANSACTION_ID,
+      cardToken: VALID_TOKEN,
+      installments: 6,
+    });
+    expect(result.isOk() && result.value.status).toBe('APPROVED');
+    expect(chargeWithToken).toHaveBeenCalledWith(
+      expect.objectContaining({ cardToken: VALID_TOKEN, installments: 6 }),
+    );
+  });
+
+  it.each([0, -1, 37, 2.5, Number.NaN])(
+    'cuotas inválidas %p → VALIDATION_FAILED sin consultar la base ni la pasarela',
+    async (installments) => {
+      const { useCase, transactions, gateway } = setup();
+      const result = await useCase.execute({
+        transactionId: TRANSACTION_ID,
+        cardToken: VALID_TOKEN,
+        installments,
+      });
+      expect(result.isErr() && result.error.kind).toBe('VALIDATION_FAILED');
+      if (result.isErr() && result.error.kind === 'VALIDATION_FAILED') {
+        expect(result.error.fields.installments).toBeDefined();
+      }
+      expect(transactions.findById).not.toHaveBeenCalled();
+      expect(gateway.chargeWithToken).not.toHaveBeenCalled();
+    },
+  );
 
   it('APPROVED → aplica stock/entrega con marca y últimos 4 que reporta la pasarela', async () => {
     const { useCase, transactions, metrics } = setup();

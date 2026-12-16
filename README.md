@@ -1,9 +1,10 @@
 # Checkout Platform
 
 Tienda con **landing page**, catálogo con tabs (Inicio / Productos), **carrito multi-producto** y
-checkout con tarjeta mediante un **modal con stepper de 3 pasos** (Contacto → Entrega → Tarjeta)
-y un **backdrop (Material Design)** con el resumen del pago (productos + cargo base + envío) y el
-botón «Pagar». La tarjeta se **tokeniza en el navegador** con la llave pública de la pasarela y
+checkout con tarjeta mediante un **modal con stepper de 4 pasos** (Contacto → Entrega → Tarjeta →
+Resumen) con **selector de cuotas** (1, 2, 3, 6 o 12) y el botón «Pagar» en el resumen; mientras
+se procesa el cobro (o si falla) se muestra un **backdrop (Material Design)**. La tarjeta se
+**tokeniza en el navegador** con la llave pública de la pasarela y
 al backend solo llega el token; el backend crea la transacción contra el API de la pasarela con
 la firma de integridad y la llave privada, y consulta el estado final. **El PAN/CVC nunca llega
 a nuestros servidores**, no se persiste ni se registra en logs. Pasarela en modo **sandbox** (sin
@@ -21,11 +22,8 @@ Railway Oriented Programming) e **infraestructura CloudFormation** en AWS (Cloud
 **Flujo de negocio:**
 
 ```
-Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──► Modal checkout (stepper 3 pasos)
-                                                                    ① Contacto → ② Entrega → ③ Tarjeta
-                                                                              │
-                                                                              ▼
-                                                        Backdrop: Resumen y pago (Pagar)
+Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──► Modal checkout (stepper 4 pasos)
+                                          ① Contacto → ② Entrega → ③ Tarjeta → ④ Resumen (Pagar)
                                                                               │
                                                                               ▼
                                               Resultado (/checkout/result) ──► Volver a la tienda (stock actualizado)
@@ -38,18 +36,20 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
    cantidades cuando el producto ya está en el carrito.
 3. **Carrito (drawer lateral):** líneas con cantidad ± y eliminar, subtotal, estado vacío y CTA
    "Continuar con el pago" (revalida stock al máximo permitido).
-4. **CheckoutModal con stepper de 3 pasos:**
+4. **CheckoutModal con stepper de 4 pasos:**
    - **① Contacto:** correo, nombre completo, teléfono (opcional).
    - **② Entrega:** dirección, ciudad, departamento, código postal, indicaciones.
    - **③ Tarjeta:** número (validación **Luhn** y detección de marca **VISA / MasterCard** con
-     logo), nombre del titular, mes, año (no vencido) y CVC (3–4 dígitos). Los datos de tarjeta
-     viven solo en memoria del componente: nunca se guardan en Redux ni en `localStorage`.
+     logo), nombre del titular, vencimiento único **MM/AA** (no vencido, auto-formateado), CVC
+     (3–4 dígitos) y **cuotas** (1, 2, 3, 6 o 12). Los datos de tarjeta viven solo en memoria del
+     componente: nunca se guardan en Redux ni en `localStorage`.
+   - **④ Resumen:** productos, **cargo base**, **envío**, tarjeta (marca + últimos 4), cuotas y
+     total con el botón **"Pagar"**.
    - Cada paso valida antes de "Continuar"; "Atrás" conserva lo escrito; el stepper marca ✓ en
      los pasos completados y `aria-current="step"` en el actual.
-5. **Backdrop de resumen y pago (Material Design):** muestra productos, **cargo base**, **envío**
-   y total con el botón **"Pagar"**. Al pulsarlo, el backdrop pasa a estado bloqueante
+5. **Backdrop de pago (Material Design):** al pulsar "Pagar" pasa a estado bloqueante
    "Procesando tu pago…" y, si algo falla, ofrece **reintento idempotente** (misma transacción y
-   misma `Idempotency-Key`).
+   misma `Idempotency-Key`). Las cuotas elegidas se envían al backend y a la pasarela.
 6. **Resultado (`/checkout/result`):** aprobado, rechazado, error, anulado o pendiente, con número
    de transacción, productos, total, marca/últimos 4 dígitos y datos de entrega; botón "Volver a
    la tienda".
@@ -79,8 +79,9 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
    entrega; `DECLINED` / `ERROR` / `VOIDED` no tocan stock; si está aprobado pero falta stock se
    compensa con `void` y queda `VOIDED`.
 
-**Incluye:** landing, catálogo con stock, carrito multi-producto, checkout guiado en 3 pasos,
-captura y validación de tarjeta con detección VISA/MasterCard, resumen de cargos en backdrop,
+**Incluye:** landing, catálogo con stock, carrito multi-producto, checkout guiado en 4 pasos,
+captura y validación de tarjeta con detección VISA/MasterCard, vencimiento MM/AA, cuotas,
+resumen de cargos antes de pagar,
 pago directo contra el API de la pasarela, actualización atómica de stock, entrega y recuperación
 tras refresh.
 **Fuera de alcance:** creación de productos por API, pagos reales, reembolsos automáticos,
@@ -430,8 +431,8 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 - **PostgreSQL real (Testcontainers):** 20 compras simultáneas sobre stock 5 → exactamente 5
   aprobadas y stock final 0; compra multi-producto atómica (5 intentos con stock A=3, B=2 →
   exactamente 2 aprobados, sin descuadre); los `CHECK` impiden stock negativo y precio 0.
-- **E2E (Playwright, bonus):** flujo completo (landing → productos → carrito → modal de 3 pasos
-  con tarjeta → backdrop resumen → resultado) en Chromium, Firefox, WebKit, iPhone SE y Pixel 7,
+- **E2E (Playwright, bonus):** flujo completo (landing → productos → carrito → modal de 4 pasos
+  con tarjeta y cuotas → resumen y pago → resultado) en Chromium, Firefox, WebKit, iPhone SE y Pixel 7,
   con recarga en el resultado, validación paso a paso y verificación de que no hay desbordamiento
   horizontal.
 

@@ -611,10 +611,10 @@ describe('payTransactionThunk', () => {
       .spyOn(services, 'payWithCard')
       .mockResolvedValue(aTransaction({ status: 'APPROVED' }) as unknown as Transaction);
 
-    const result = await store.dispatch(payTransactionThunk(validCardInput));
+    const result = await store.dispatch(payTransactionThunk(validCardInput, 6));
     expect(result?.status).toBe('APPROVED');
     expect(tokenizeSpy).toHaveBeenCalledWith(normalizedCardInput);
-    expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken);
+    expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken, 6);
     const state = store.getState();
     expect(state.transaction).toMatchObject({ paymentStatus: 'DONE', error: null });
     expect(state.checkout.step).toBe('RESULT');
@@ -679,7 +679,7 @@ describe('payTransactionThunk', () => {
     const retry = await store.dispatch(payTransactionThunk(validCardInput));
     expect(retry?.status).toBe('APPROVED');
     expect(paySpy).toHaveBeenCalledTimes(2);
-    expect(paySpy.mock.calls[1]).toEqual([UUID_TRANSACTION, validCardToken]);
+    expect(paySpy.mock.calls[1]).toEqual([UUID_TRANSACTION, validCardToken, 1]);
   });
 });
 

@@ -1,5 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, Matches, MaxLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class PayWithCardDto {
   @ApiProperty({
@@ -13,4 +13,17 @@ export class PayWithCardDto {
     message: 'El token de la tarjeta no es válido.',
   })
   cardToken!: string;
+
+  @ApiPropertyOptional({
+    description: 'Número de cuotas con las que se cobra la tarjeta (1 a 36). Por defecto 1.',
+    example: 1,
+    minimum: 1,
+    maximum: 36,
+    default: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(36)
+  installments?: number;
 }

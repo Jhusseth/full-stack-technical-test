@@ -147,10 +147,13 @@ describe('adaptadores HTTP', () => {
     expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe('idem-12345678');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(input);
 
-    await adapter.payWithCard('t1', validCardToken);
+    await adapter.payWithCard('t1', validCardToken, 3);
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/transactions/t1/pay');
     expect(fetchMock.mock.calls[1][1].method).toBe('POST');
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ cardToken: validCardToken });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      cardToken: validCardToken,
+      installments: 3,
+    });
     // El backend solo recibe el token: nunca PAN, CVC ni vencimiento
     expect(fetchMock.mock.calls[1][1].body).not.toMatch(/4242424242424242|"cvc"|expMonth|expYear/);
 

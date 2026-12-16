@@ -150,7 +150,7 @@ export const startCheckoutThunk =
  * nuestro backend ni se guardan en Redux o localStorage.
  */
 export const payTransactionThunk =
-  (card: CardInput): AppThunk<Promise<Transaction | null>> =>
+  (card: CardInput, installments = 1): AppThunk<Promise<Transaction | null>> =>
   async (dispatch, getState) => {
     const { checkout } = getState();
     if (!checkout.transactionId) {
@@ -168,7 +168,11 @@ export const payTransactionThunk =
     dispatch(paymentStarted());
     try {
       const tokenized = await services.tokenizeCard(normalizeCard(card));
-      const paid = await services.payWithCard(checkout.transactionId, tokenized.token);
+      const paid = await services.payWithCard(
+        checkout.transactionId,
+        tokenized.token,
+        installments,
+      );
       dispatch(paymentSucceeded(paid));
       dispatch(clearCart());
       dispatch(setStep('RESULT'));

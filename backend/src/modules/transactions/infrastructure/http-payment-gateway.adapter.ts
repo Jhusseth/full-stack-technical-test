@@ -174,7 +174,11 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
         signature: command.signatureIntegrity,
         customer_email: command.customer.email,
         reference: command.reference,
-        payment_method: { type: 'CARD', token: command.cardToken, installments: 1 },
+        payment_method: {
+          type: 'CARD',
+          token: command.cardToken,
+          installments: command.installments,
+        },
         acceptance_token: acceptanceToken,
         customer_data: {
           full_name: command.customer.fullName,
