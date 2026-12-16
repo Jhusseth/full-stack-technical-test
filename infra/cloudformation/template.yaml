@@ -108,6 +108,17 @@ Mappings:
       PrefixListId: pl-63a5400c
     us-west-2:
       PrefixListId: pl-63a54006
+  # Sufijo DNS publico de EC2 por region (el hostname se forma con la IP
+  # publica separada por guiones: 54.1.2.3 -> ec2-54-1-2-3.<sufijo>).
+  PublicDnsZone:
+    us-east-1:
+      Suffix: compute-1.amazonaws.com
+    us-east-2:
+      Suffix: us-east-2.compute.amazonaws.com
+    us-west-1:
+      Suffix: us-west-1.compute.amazonaws.com
+    us-west-2:
+      Suffix: us-west-2.compute.amazonaws.com
 
 Conditions:
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
@@ -1112,8 +1123,14 @@ Resources:
           # Origen 2: API en la IP elástica, HTTP puerto 80.
           # El SG del backend solo acepta tráfico desde el prefijo de CloudFront y Caddy/NestJS
           # exigen el header X-Origin-Verify que se inyecta aquí.
+          # DNS publico de la EC2: deriva de la EIP asociada (54.1.2.3 ->
+          # ec2-54-1-2-3.compute-1.amazonaws.com). CloudFront exige un nombre
+          # DNS como origen y no acepta IPs crudas.
           - Id: api-origin
-            DomainName: !Ref BackendEip
+            DomainName: !Sub
+              - 'ec2-${DashedIp}.${DnsSuffix}'
+              - DashedIp: !Join ['-', !Split ['.', !GetAtt BackendEip.PublicIp]]
+                DnsSuffix: !FindInMap [PublicDnsZone, !Ref 'AWS::Region', Suffix]
             CustomOriginConfig:
               HTTPPort: 80
               HTTPSPort: 443
@@ -1519,7 +1536,7 @@ Outputs:
 
   BackendEip:
     Description: IP elástica del origen (solo acepta tráfico desde CloudFront en el puerto 80)
-    Value: !Ref BackendEip
+    Value: !GetAtt BackendEip.PublicIp
 
   SpaBucketName:
     Value: !Ref SpaBucket
