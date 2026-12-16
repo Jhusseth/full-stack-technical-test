@@ -41,7 +41,7 @@
     "helmet": "^8.0.0",
     "nestjs-pino": "^4.3.0",
     "neverthrow": "^8.1.1",
-    "pino": "^9.6.0",
+    "pino": "^10.4.0",
     "pino-http": "^10.4.0",
     "prisma": "^6.2.1",
     "prom-client": "^15.1.3",
