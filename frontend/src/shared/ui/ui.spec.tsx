@@ -181,7 +181,7 @@ describe('AppShell', () => {
       </AppShell>,
       { route: '/' },
     );
-    expect(screen.getByRole('link', { name: 'Checkout seguro — Inicio' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'CheckoutSec — Inicio' })).toHaveAttribute(
       'href',
       '/',
     );

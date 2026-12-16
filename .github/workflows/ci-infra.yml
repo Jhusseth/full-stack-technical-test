@@ -3,7 +3,7 @@ name: CI Infra
 on:
   pull_request:
     paths:
-      - 'infra/**'
+      - 'infra/cloudformation/**'
       - '.github/workflows/ci-infra.yml'
 
 permissions:
@@ -16,61 +16,39 @@ concurrency:
 
 jobs:
   static:
-    name: fmt, validate, tflint y checkov
+    name: cfn-lint y checkov
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: infra
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Configurar Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+      - name: Configurar Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          terraform_version: '1.10.5'
-          terraform_wrapper: false
+          python-version: '3.12'
 
-      - name: Configurar tflint
-        uses: terraform-linters/setup-tflint@70fc4c2c9e8c7a0ef81515821510feb2c66fe31a # v3
-        with:
-          tflint_version: latest
+      - name: Instalar cfn-lint
+        run: pip install cfn-lint==1.63.0
 
-      - name: terraform fmt -check
-        run: terraform fmt -check -recursive
-
-      - name: terraform init (sin backend)
-        run: terraform init -backend=false -input=false
-        working-directory: infra/envs/prod
-
-      - name: terraform validate
-        run: terraform validate
-        working-directory: infra/envs/prod
-
-      - name: tflint
-        run: |
-          tflint --init
-          tflint --recursive --minimum-failure-severity=error
-        working-directory: infra/envs/prod
+      - name: cfn-lint
+        run: cfn-lint infra/cloudformation/template.yaml
 
       - name: checkov
         uses: bridgecrewio/checkov-action@172e92467db810283fc976574dcdd08a704bc432 # v12
         with:
-          directory: infra
-          framework: terraform
+          directory: infra/cloudformation
+          framework: cloudformation
           soft_fail: true
           output_format: cli
 
-  plan:
-    name: terraform plan (si hay rol OIDC configurado)
+  preview:
+    name: CloudFormation changeset (si hay rol OIDC configurado)
     needs: static
     if: vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: infra/envs/prod
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      STACK_NAME: checkout-platform-prod
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -81,14 +59,7 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Configurar Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
-        with:
-          terraform_version: '1.10.5'
-          terraform_wrapper: false
-
-      - name: terraform init
-        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" -backend-config="key=prod/terraform.tfstate" -backend-config="region=${{ env.AWS_REGION }}"
-
-      - name: terraform plan
-        run: terraform plan -input=false -no-color -out=tfplan
+      - name: Crear changeset de solo lectura y mostrar cambios
+        run: |
+          bash infra/cloudformation/scripts/changeset-preview.sh \
+            "$STACK_NAME" infra/cloudformation/template.yaml
