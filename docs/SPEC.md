@@ -333,7 +333,7 @@ frontend/src/
 | Métricas | prom-client |
 | Salud | @nestjs/terminus |
 | Pruebas | Jest + Supertest + Prisma + @testcontainers/postgresql |
-| Calidad | ESLint, Prettier, `tsc --noEmit`, dependency-cruiser, `npm audit` |
+| Calidad | ESLint, Prettier, `tsc --noEmit`, dependency-cruiser, `pnpm audit` |
 
 ### 6.2 Arquitectura hexagonal con módulos de NestJS
 
@@ -697,7 +697,7 @@ KMS administrada por AWS `alias/aws/ssm`).
 - **Logs limpios:** sin PAN, CVC, tokens ni llaves (6.9).
 - **Contenedor:** usuario no root `1001:1001`, imagen `node:24-alpine` multietapa, rootfs de solo
   lectura salvo `/tmp`, `initProcessEnabled`.
-- **Dependencias:** lockfiles, `npm audit --audit-level=high` en CI, Dependabot, CodeQL, Trivy,
+- **Dependencias:** `pnpm-lock.yaml` (con `--frozen-lockfile`), scripts de instalación bloqueados por defecto (`allowBuilds`), `pnpm audit --audit-level=high` en CI, Dependabot, CodeQL, Trivy,
   ECR inmutable con escaneo al subir.
 - **Host:** AMI ECS optimizada resuelta por SSM, IMDSv2 obligatorio, disco raíz cifrado, acceso
   administrativo por SSM Session Manager. **No se abre el puerto 22.**
@@ -861,11 +861,11 @@ Prisma Postgres (plan gratuito). La cadena de conexión se guarda en /checkout/p
 
 | Workflow | Disparador | Pasos |
 |----------|------------|-------|
-| `ci-frontend.yml` | PR con cambios en `frontend/**` | `npm ci` → ESLint → Prettier `--check` → Stylelint → `tsc --noEmit` → Jest con cobertura (≥ 80 %) → `npm audit --audit-level=high` → build |
-| `ci-backend.yml` | PR con cambios en `backend/**` | `npm ci` → Prisma generate/validate → ESLint → Prettier `--check` → `tsc --noEmit` → Jest con cobertura (≥ 80 %) → Testcontainers → dependency-cruiser → `npm audit` → build → Docker + Trivy |
+| `ci-frontend.yml` | push (excepto `master`) y PR con cambios en `frontend/**` | push: `pnpm install --frozen-lockfile` → Jest con cobertura · PR: además ESLint → Prettier `--check` → Stylelint → `tsc --noEmit` → `pnpm audit --audit-level=high` → build |
+| `ci-backend.yml` | push (excepto `master`) y PR con cambios en `backend/**` | push: `pnpm install --frozen-lockfile` → Prisma generate → Jest cobertura · PR: además Prisma validate → ESLint → Prettier `--check` → `tsc --noEmit` → Testcontainers → dependency-cruiser → `pnpm audit` → build → Docker + Trivy |
 | `ci-e2e.yml` | Tras `cd-frontend` (workflow_run) o manual | Playwright en Chromium, Firefox y WebKit + perfiles móviles contra `prod`. Sube reportes como artefacto |
 | `ci-infra.yml` | PR con cambios en `infra/**` | `terraform fmt -check` → `init` → `validate` → `tflint` → `checkov` → `plan` (si hay rol OIDC) |
-| `codeql.yml` | PR, push a `master` y semanal | CodeQL `javascript-typescript` |
+| `codeql.yml` | PR (`master`, `develop`, `certification`), push a `master` y semanal | CodeQL `javascript-typescript` (SARIF como artefacto) |
 | `cd-backend.yml` | Push a `master` (`backend/**`) o manual | Build con etiqueta del SHA → push a ECR → **tarea puntual de migración** (`prisma migrate deploy`) → registrar nueva definición de tarea → `update-service` con `wait services-stable` → smoke test de `/api/v1/health/readiness` |
 | `cd-frontend.yml` | Push a `master` (`frontend/**`) o manual | Build → `aws s3 sync` (assets `immutable`, `index.html` `no-cache`) → invalidación de CloudFront → comprobación de cabeceras con `curl` |
 | `cd-infra.yml` | `workflow_dispatch` (entorno `prod` con aprobación) | `terraform init/plan/apply` desde plan guardado; `destroy` solo escribiendo `DESTROY` |
@@ -883,9 +883,9 @@ Prisma Postgres (plan gratuito). La cadena de conexión se guarda en /checkout/p
   `TF_VAR_GATEWAY_PRIVATE_KEY`, `TF_VAR_GATEWAY_INTEGRITY_SECRET`,
   `TF_VAR_GATEWAY_EVENTS_SECRET`, `TF_VAR_ORIGIN_SECRET`. Ninguna llave de la pasarela ni
   `DATABASE_URL` se exponen a los workflows de aplicación.
-- Caché de npm y de Docker. `concurrency` por rama.
+- Caché de pnpm y de Docker. `concurrency` por rama.
 - Protección de `master`: CI obligatorio, revisión obligatoria, historial lineal, sin push directo.
-- Dependabot para npm, GitHub Actions, Docker y Terraform.
+- Dependabot para pnpm, GitHub Actions, Docker y Terraform.
 
 ### 9.3 Linters y calidad
 
@@ -897,7 +897,7 @@ Prisma Postgres (plan gratuito). La cadena de conexión se guarda en /checkout/p
 | Terraform | `terraform fmt`, tflint, checkov |
 | Docker | hadolint |
 | Commits y PR | commitlint, plantilla de PR con checklist |
-| Seguridad | CodeQL, Trivy, `npm audit`, Dependabot |
+| Seguridad | CodeQL, Trivy, `pnpm audit`, Dependabot |
 
 ---
 

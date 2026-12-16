@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Pruebas E2E con Playwright (Chromium, Firefox y WebKit) contra prod o Docker Compose",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "test": "playwright test",
     "test:chromium": "playwright test --project=chromium",

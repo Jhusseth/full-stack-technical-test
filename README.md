@@ -353,7 +353,7 @@ global la rechaza con 400 `Solicitud inválida` (whitelist estricto).
 
 ## 5. Ejecución local
 
-Requisitos: Node 24 (`.nvmrc`), npm, Docker + Docker Compose.
+Requisitos: Node 24 (`.nvmrc`), pnpm (se activa con `corepack enable pnpm`, versión fijada en `packageManager`), Docker + Docker Compose.
 
 ```bash
 # 1) Todo con Docker Compose (Postgres + backend + frontend Vite) contra la pasarela real de sandbox
@@ -368,15 +368,15 @@ docker compose up --build
 # 2) O por partes
 cd backend
 cp ../.env.example .env             # ajusta DATABASE_URL a tu PostgreSQL local
-npm ci
-npx prisma generate
-npx prisma migrate deploy           # crea tablas, índices y CHECKs
-npx prisma db seed                  # 4 productos dummy (sin endpoint POST /products)
-npm run start:dev                   # API en http://localhost:3000
+pnpm install --frozen-lockfile
+pnpm exec prisma generate
+pnpm exec prisma migrate deploy     # crea tablas, índices y CHECKs
+pnpm exec prisma db seed            # 4 productos dummy (sin endpoint POST /products)
+pnpm run start:dev                  # API en http://localhost:3000
 
 cd ../frontend
-npm ci
-npm run dev                         # SPA en http://localhost:5173 (proxy /api → :3000)
+pnpm install --frozen-lockfile
+pnpm run dev                        # SPA en http://localhost:5173 (proxy /api → :3000)
 ```
 
 - El frontend llama a `/api/v1` por ruta relativa (mismo origen; sin CORS).
@@ -391,11 +391,11 @@ npm run dev                         # SPA en http://localhost:5173 (proxy /api �
 ## 6. Pruebas y cobertura
 
 ```bash
-cd backend  && npm run test:coverage   # Jest + Supertest + Prisma mock + Testcontainers (opcional)
-cd frontend && npm run test:coverage   # Jest + React Testing Library
-cd backend  && RUN_DB_TESTS=1 npx jest test/db.integration.spec.ts --coverage=false
-cd backend  && npm run test:arch       # dependency-cruiser (reglas hexagonales)
-cd e2e      && npm ci && npx playwright install --with-deps && npm test
+cd backend  && pnpm run test:coverage   # Jest + Supertest + Prisma mock + Testcontainers (opcional)
+cd frontend && pnpm run test:coverage   # Jest + React Testing Library
+cd backend  && RUN_DB_TESTS=1 pnpm exec jest test/db.integration.spec.ts --coverage=false
+cd backend  && pnpm run test:arch       # dependency-cruiser (reglas hexagonales)
+cd e2e      && pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps && pnpm test
 ```
 
 Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y sentencias) están en
@@ -441,10 +441,10 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 
 | Workflow | Disparador | Pasos |
 |----------|------------|-------|
-| `ci-frontend.yml` | PR `frontend/**` | `npm ci` → ESLint → Prettier → Stylelint → `tsc` → Jest con cobertura → `npm audit --audit-level=high` → build |
-| `ci-backend.yml` | PR `backend/**` | `npm ci` → Prisma generate/validate → ESLint → Prettier → `tsc` → Jest cobertura → Testcontainers → dependency-cruiser → `npm audit` → build → Docker + Trivy |
+| `ci-frontend.yml` | push (excepto `master`) y PR `frontend/**` | push: `pnpm install --frozen-lockfile` → Jest con cobertura · PR: además ESLint → Prettier → Stylelint → `tsc` → `pnpm audit --audit-level=high` → build |
+| `ci-backend.yml` | push (excepto `master`) y PR `backend/**` | push: `pnpm install --frozen-lockfile` → Prisma generate → Jest cobertura · PR: además Prisma validate → ESLint → Prettier → `tsc` → Testcontainers → dependency-cruiser → `pnpm audit` → build → Docker + Trivy |
 | `ci-infra.yml` | PR `infra/**` | `terraform fmt -check` → `init` → `validate` → `tflint` → `checkov` → `plan` (si hay rol OIDC) |
-| `codeql.yml` | PR / push `master` / semanal | CodeQL `javascript-typescript` |
+| `codeql.yml` | PR (`master`, `develop`, `certification`) / push `master` / semanal | CodeQL `javascript-typescript` (SARIF como artefacto) |
 | `cd-backend.yml` | push `master` (`backend/**`) o manual | Build → push ECR (SHA inmutable) → **tarea ECS de migración** (`prisma migrate deploy`) → nueva definición de tarea → `update-service` + `wait services-stable` → smoke test readiness |
 | `cd-frontend.yml` | push `master` (`frontend/**`) o manual | Build → `s3 sync` (assets `immutable`, `index.html` `no-cache`) → invalidación CloudFront → verificación de cabeceras |
 | `cd-infra.yml` | `workflow_dispatch` (entorno `prod` con aprobación) | `terraform init/plan/apply` desde plan guardado; `destroy` solo escribiendo `DESTROY` |
@@ -452,7 +452,7 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 
 **Reglas:** AWS por **OIDC** (sin llaves de larga duración); acciones de terceros fijadas por SHA;
 permisos mínimos por job (`contents: read` por defecto); un solo entorno de GitHub (`prod`);
-`concurrency` por rama; Dependabot para npm, Actions, Docker y Terraform; `master` protegida con
+`concurrency` por rama; Dependabot para pnpm, Actions, Docker y Terraform; `master` protegida con
 CI, revisión, historial lineal y sin push directo; commits validados con commitlint
 (`commitlint.config.cjs`).
 
@@ -527,7 +527,7 @@ Resumen de controles:
 |-----------|-----------------|
 | A01 Broken Access Control | Guard de origen en Caddy + NestJS; SG solo desde prefijo de CloudFront; `/metrics` solo loopback; `/docs` off en prod; sin endpoints de administración; UUID v4 no enumerables |
 | A02 Security Misconfiguration | Config zod al arranque (falla si falta algo); Helmet; cabeceras en CloudFront; contenedor non-root `1001:1001`, rootfs read-only, `initProcessEnabled`, IMDSv2; S3 público bloqueado; errores 500 genéricos |
-| A03 Supply Chain | lockfiles, `npm audit` en CI, Dependabot, Actions por SHA, CodeQL, Trivy, ECR inmutable con escaneo, `node:24-alpine` |
+| A03 Supply Chain | lockfiles pnpm con `--frozen-lockfile`, scripts de instalación bloqueados por defecto (`allowBuilds`), `pnpm audit` en CI, Dependabot, Actions por SHA, CodeQL, Trivy, ECR inmutable con escaneo, `node:24-alpine` sin npm en runtime |
 | A04 Cryptographic Failures | TLS 1.2+ en CloudFront y PostgreSQL (`sslmode=require`); secretos `SecureString` + KMS; firma SHA-256 de integridad; HMAC-SHA256 de webhooks con `timingSafeEqual`; nunca PAN/CVC en reposo |
 | A05 Injection | Prisma parametrizado; `ValidationPipe` global (`whitelist`, `forbidNonWhitelisted`, `transform`); class-validator + reglas de dominio; CSP; sin `dangerouslySetInnerHTML`; Zod en frontend; body limitado a 16 kb |
 | A06 Insecure Design | ROP; importes recalculados en servidor; idempotencia con `requestHash`; máquina de estados; stock condicional atómico + compensación `VOIDED`; throttler con `trust proxy` |
