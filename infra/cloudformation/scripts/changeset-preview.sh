@@ -60,9 +60,14 @@ cleanup() {
     --change-set-name "$CHANGE_SET_NAME" >/dev/null 2>&1 || true
   # Borrar el changeset NO elimina un placeholder REVIEW_IN_PROGRESS: si el
   # preview se hizo sobre un stack inexistente/fantasma, se borra el stack
-  # para no dejarlo colgado.
+  # para no dejarlo colgado. Solo si SIGUE siendo un placeholder vacio
+  # (evita borrar un stack real desplegado durante el preview).
   if [ "$WAS_PHANTOM" = "true" ]; then
-    aws cloudformation delete-stack --stack-name "$STACK_NAME" >/dev/null 2>&1 || true
+    STATUS_NOW=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+      --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)
+    if [ "${STATUS_NOW:-}" = "REVIEW_IN_PROGRESS" ]; then
+      aws cloudformation delete-stack --stack-name "$STACK_NAME" >/dev/null 2>&1 || true
+    fi
   fi
 }
 trap cleanup EXIT
