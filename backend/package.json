@@ -57,7 +57,7 @@
     "@types/jest": "^29.5.14",
     "@types/node": "^22.10.7",
     "@types/supertest": "^6.0.2",
-    "dependency-cruiser": "^16.9.0",
+    "dependency-cruiser": "^18.9.1",
     "eslint": "^9.19.0",
     "eslint-config-prettier": "^9.1.0",
     "globals": "^15.14.0",
