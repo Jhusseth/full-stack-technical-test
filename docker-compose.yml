@@ -21,6 +21,7 @@ services:
   backend:
     build:
       context: ./backend
+      target: build
     container_name: checkout-backend
     depends_on:
       postgres:
@@ -41,7 +42,7 @@ services:
       PAYMENT_GATEWAY_EVENTS_SECRET: ${PAYMENT_GATEWAY_EVENTS_SECRET:?Define PAYMENT_GATEWAY_EVENTS_SECRET en .env}
     ports:
       - '3000:3000'
-    command: sh -c "npm run prisma:migrate && npm run prisma:seed && node dist/main.js"
+    command: sh -c "pnpm run prisma:migrate && pnpm run prisma:seed && node dist/main.js"
     healthcheck:
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/api/v1/health/liveness || exit 1']
       interval: 10s
@@ -64,7 +65,7 @@ services:
       - ./frontend:/app
     ports:
       - '8080:5173'
-    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0 --port 5173"
+    command: sh -c "corepack enable pnpm && pnpm install --frozen-lockfile && pnpm run dev -- --host 0.0.0.0 --port 5173"
 
 volumes:
   pgdata:

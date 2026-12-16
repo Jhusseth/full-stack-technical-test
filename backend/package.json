@@ -4,6 +4,7 @@
   "private": true,
   "description": "Checkout API — NestJS 11, arquitectura hexagonal y ROP",
   "license": "MIT",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "prisma generate && tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
@@ -21,14 +22,10 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "test:arch": "depcruise src --config .dependency-cruiser.cjs --output-type err-long",
-    "audit": "npm audit --audit-level=high"
+    "audit": "pnpm audit --audit-level=high"
   },
   "prisma": {
     "seed": "ts-node --compiler-options {\"module\":\"CommonJS\",\"target\":\"ES2022\",\"esModuleInterop\":true} prisma/seed.ts"
-  },
-  "overrides": {
-    "deepmerge-ts": "^8.0.0",
-    "effect": "^3.22.1"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.6",

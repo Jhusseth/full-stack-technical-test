@@ -5,6 +5,7 @@
   "description": "Checkout SPA — React 19 + Vite + Redux Toolkit + Tailwind",
   "license": "MIT",
   "type": "module",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -18,7 +19,7 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "audit": "npm audit --audit-level=high"
+    "audit": "pnpm audit --audit-level=high"
   },
   "dependencies": {
     "@fontsource/lexend": "^5.1.0",

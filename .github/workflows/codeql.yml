@@ -38,3 +38,14 @@ jobs:
 
       - name: Analizar
         uses: github/codeql-action/analyze@6c5e0c29fc5fd9142d11e4ec66d615dd8aeeb0fc # v3
+        with:
+          output: sarif
+          upload: false
+
+      - name: Subir SARIF como artefacto
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: codeql-sarif
+          path: sarif/*.sarif
+          retention-days: 14
