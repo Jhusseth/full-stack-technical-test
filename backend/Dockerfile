@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1.7
 # Imagen multietapa, usuario no root, compatible con filesystem de solo lectura (solo /tmp escribible).
 
-FROM node:24-alpine AS deps
+FROM node:25-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 ENV PRISMA_CLI_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
@@ -15,7 +15,7 @@ COPY prisma ./prisma
 COPY src ./src
 RUN npx prisma generate && npx tsc -p tsconfig.build.json
 
-FROM node:24-alpine AS runtime
+FROM node:25-alpine AS runtime
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
