@@ -1108,6 +1108,7 @@ Resources:
           - Id: spa-s3
             DomainName: !GetAtt SpaBucket.RegionalDomainName
             OriginAccessControlId: !GetAtt SpaOriginAccessControl.Id
+            S3OriginConfig: {}
           # Origen 2: API en la IP elástica, HTTP puerto 80.
           # El SG del backend solo acepta tráfico desde el prefijo de CloudFront y Caddy/NestJS
           # exigen el header X-Origin-Verify que se inyecta aquí.
