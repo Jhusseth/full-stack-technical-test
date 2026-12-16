@@ -1152,14 +1152,14 @@ Resources:
           ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
           Compress: true
         # /api/* → API sin caché y con todas las cabeceras necesarias.
-        # Managed-CachingDisabled: b689b0a8-53d0-40ab-baf2-68738e296649
+        # Managed-CachingDisabled: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
         CacheBehaviors:
           - PathPattern: '/api/*'
             TargetOriginId: api-origin
             ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE]
             CachedMethods: [GET, HEAD]
-            CachePolicyId: b689b0a8-53d0-40ab-baf2-68738e296649
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
             OriginRequestPolicyId: !Ref ApiOriginRequestPolicy
             ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
             Compress: true
