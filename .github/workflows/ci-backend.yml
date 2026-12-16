@@ -1,6 +1,11 @@
 name: CI Backend
 
 on:
+  push:
+    branches-ignore: [master]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/ci-backend.yml'
   pull_request:
     paths:
       - 'backend/**'
@@ -34,52 +39,65 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - name: Configurar Node 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: '.nvmrc'
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
 
       - name: Instalar dependencias
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Generar cliente Prisma
-        run: npm run prisma:generate
-
-      - name: Validar esquema Prisma
-        run: npm run prisma:validate
-
-      - name: ESLint
-        run: npm run lint
-
-      - name: Prettier
-        run: npm run format:check
-
-      - name: TypeScript
-        run: npm run typecheck
+        run: pnpm run prisma:generate
 
       - name: Pruebas unitarias y de integración con cobertura
-        run: npm run test:coverage
+        run: pnpm run test:coverage
+
+      - name: Validar esquema Prisma
+        if: github.event_name == 'pull_request'
+        run: pnpm run prisma:validate
+
+      - name: ESLint
+        if: github.event_name == 'pull_request'
+        run: pnpm run lint
+
+      - name: Prettier
+        if: github.event_name == 'pull_request'
+        run: pnpm run format:check
+
+      - name: TypeScript
+        if: github.event_name == 'pull_request'
+        run: pnpm run typecheck
 
       - name: Pruebas contra PostgreSQL real (Testcontainers)
-        run: RUN_DB_TESTS=1 npx jest test/db.integration.spec.ts --coverage=false
+        if: github.event_name == 'pull_request'
+        run: RUN_DB_TESTS=1 pnpm exec jest test/db.integration.spec.ts --coverage=false
         env:
           TESTCONTAINERS_RYUK_DISABLED: 'true'
 
       - name: Reglas de arquitectura (dependency-cruiser)
-        run: npm run test:arch
+        if: github.event_name == 'pull_request'
+        run: pnpm run test:arch
 
       - name: Auditoría de dependencias
-        run: npm run audit
+        if: github.event_name == 'pull_request'
+        run: pnpm run audit
 
       - name: Build
-        run: npm run build
+        if: github.event_name == 'pull_request'
+        run: pnpm run build
 
       - name: Construir imagen Docker
+        if: github.event_name == 'pull_request'
         run: docker build -t checkout-api:ci .
 
       - name: Escaneo de imagen con Trivy
+        if: github.event_name == 'pull_request'
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: checkout-api:ci

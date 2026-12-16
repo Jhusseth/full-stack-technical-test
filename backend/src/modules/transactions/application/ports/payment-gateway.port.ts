@@ -8,6 +8,9 @@ export interface GatewayTransactionView {
   amountCents: number | null;
   currency: string | null;
   statusMessage: string | null;
+  /** Marca y últimos 4 dígitos que reporta la pasarela (nunca se reciben del navegador). */
+  cardBrand?: string | null;
+  cardLast4?: string | null;
 }
 
 /** Cabeceras de verificación que envía la pasarela en cada evento. */
@@ -17,13 +20,37 @@ export interface WebhookSignatureHeaders {
   checksum: string | undefined;
 }
 
+export interface GatewayCustomerInput {
+  email: string;
+  fullName: string;
+  phone: string | null;
+}
+
+export interface ChargeCardTokenCommand {
+  reference: string;
+  amountCents: number;
+  currency: string;
+  signatureIntegrity: string;
+  customer: GatewayCustomerInput;
+  /** Token de tarjeta generado en el navegador con la llave pública de la pasarela. */
+  cardToken: string;
+  /** Número de cuotas con las que se cobra la tarjeta (1 = pago único). */
+  installments: number;
+}
+
 export interface PaymentGatewayPort {
   /**
-   * Consulta una transacción en la pasarela por su id (verificación server-side del pago
-   * hecho en el widget). Usa Bearer con la llave pública y, si la pasarela responde 401/403,
-   * reintenta con la privada.
+   * Consulta una transacción en la pasarela por su id (verificación server-side).
+   * Usa Bearer con la llave pública y, si la pasarela responde 401/403, reintenta con la privada.
    */
   getTransaction(gatewayTransactionId: string): Promise<GatewayTransactionView>;
+  /**
+   * Cobra con un token de tarjeta llamando directamente al API de la pasarela:
+   * si ya existe una transacción con nuestra referencia la reconcilia (idempotencia), si no
+   * obtiene el acceptance_token del comercio y crea la transacción con la llave privada.
+   * Si queda PENDING, consulta su estado hasta que sea terminal.
+   */
+  chargeWithToken(command: ChargeCardTokenCommand): Promise<GatewayTransactionView>;
   /** Anula un cobro aprobado (compensación cuando no hay stock). */
   void(gatewayTransactionId: string, reference: string): Promise<void>;
   /**

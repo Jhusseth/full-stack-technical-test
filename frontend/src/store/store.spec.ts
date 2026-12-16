@@ -8,7 +8,10 @@ import {
   UUID_PRODUCT,
   UUID_PRODUCT_2,
   UUID_TRANSACTION,
-  aWidgetConfig,
+  aTokenizedCard,
+  normalizedCardInput,
+  validCardInput,
+  validCardToken,
   validContact,
   validDelivery,
 } from '../../test/utils';
@@ -47,6 +50,7 @@ import {
   startCheckoutThunk,
 } from './thunks';
 import {
+  clearPaymentError,
   initialTransactionState,
   paymentFailed,
   paymentStarted,
@@ -257,13 +261,19 @@ describe('transactionSlice', () => {
     expect(transactionReducer(started, resetTransaction())).toEqual(initialTransactionState);
   });
 
-  it('setTransactionFromServer guarda la transacción (con su widget si está PENDING)', () => {
+  it('clearPaymentError vuelve a IDLE y limpia el error', () => {
+    const errored = transactionReducer(initialTransactionState, paymentFailed(problem));
+    const cleared = transactionReducer(errored, clearPaymentError());
+    expect(cleared).toMatchObject({ paymentStatus: 'IDLE', error: null });
+  });
+
+  it('setTransactionFromServer guarda la transacción sin datos de tarjeta', () => {
     const state = transactionReducer(
       initialTransactionState,
-      setTransactionFromServer(aTransaction({ widget: aWidgetConfig() }) as unknown as Transaction),
+      setTransactionFromServer(aTransaction() as unknown as Transaction),
     );
     expect(state.transaction?.id).toBe(UUID_TRANSACTION);
-    expect(state.transaction?.widget?.scriptUrl).toBe('https://checkout.test.local/widget.js');
+    expect(state).not.toHaveProperty('card');
   });
 });
 
@@ -571,8 +581,6 @@ describe('startCheckoutThunk', () => {
 });
 
 describe('payTransactionThunk', () => {
-  const widget = aWidgetConfig();
-
   function preparedStore() {
     const store = startableStore();
     store.dispatch(addItem({ product: aProduct() as never }));
@@ -580,65 +588,73 @@ describe('payTransactionThunk', () => {
     store.dispatch(
       prepareCheckout({ idempotencyKey: 'idem-key-12345678', requestFingerprint: 'fp' }),
     );
-    store.dispatch(setTransactionFromServer(aTransaction({ widget }) as unknown as Transaction));
     return store;
   }
 
-  it('sin transacción PENDING con widget devuelve null y deja error explicativo', async () => {
-    const store = preparedStore();
-    store.dispatch(
-      setTransactionFromServer(aTransaction({ widget: null }) as unknown as Transaction),
-    );
-    const result = await store.dispatch(payTransactionThunk());
+  it('sin transacción PENDING devuelve null y deja error explicativo', async () => {
+    const store = startableStore();
+    store.dispatch(addItem({ product: aProduct() as never }));
+    const tokenizeSpy = jest.spyOn(services, 'tokenizeCard');
+    const paySpy = jest.spyOn(services, 'payWithCard');
+    const result = await store.dispatch(payTransactionThunk(validCardInput));
     expect(result).toBeNull();
+    expect(tokenizeSpy).not.toHaveBeenCalled();
+    expect(paySpy).not.toHaveBeenCalled();
     expect(store.getState().transaction.paymentStatus).toBe('ERROR');
     expect(store.getState().transaction.error?.title).toBe('Faltan datos de pago');
   });
 
-  it('abre el widget, confirma en el backend, vacía el carrito y avanza a RESULT', async () => {
+  it('tokeniza la tarjeta en el navegador, envía solo el token al backend, vacía el carrito y avanza a RESULT', async () => {
     const store = preparedStore();
-    const openSpy = jest
-      .spyOn(services, 'openPaymentWidget')
-      .mockResolvedValue({ gatewayTransactionId: 'gw-1', status: 'APPROVED' });
-    const confirmSpy = jest
-      .spyOn(services, 'confirmPayment')
+    const tokenizeSpy = jest.spyOn(services, 'tokenizeCard').mockResolvedValue(aTokenizedCard());
+    const paySpy = jest
+      .spyOn(services, 'payWithCard')
       .mockResolvedValue(aTransaction({ status: 'APPROVED' }) as unknown as Transaction);
 
-    const result = await store.dispatch(payTransactionThunk());
+    const result = await store.dispatch(payTransactionThunk(validCardInput, 6));
     expect(result?.status).toBe('APPROVED');
-    expect(openSpy).toHaveBeenCalledWith(widget);
-    expect(confirmSpy).toHaveBeenCalledWith(UUID_TRANSACTION, 'gw-1');
+    expect(tokenizeSpy).toHaveBeenCalledWith(normalizedCardInput);
+    expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken, 6);
     const state = store.getState();
     expect(state.transaction).toMatchObject({ paymentStatus: 'DONE', error: null });
     expect(state.checkout.step).toBe('RESULT');
     expect(state.cart.items).toEqual([]);
+    // La tarjeta nunca se persiste en el estado
+    expect(JSON.stringify(state)).not.toContain('4242424242424242');
   });
 
-  it('si el usuario cierra el widget sin pagar queda error "Pago no completado" y permite reintentar', async () => {
+  it('si falla la tokenización guarda el ProblemDetail y no llama al backend', async () => {
     const store = preparedStore();
-    jest
-      .spyOn(services, 'openPaymentWidget')
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ gatewayTransactionId: 'gw-2', status: 'APPROVED' });
-    const confirmSpy = jest
-      .spyOn(services, 'confirmPayment')
+    const tokenProblem: ProblemDetail = {
+      type: 't',
+      title: 'No pudimos validar la tarjeta',
+      status: 400,
+      detail: 'Revisa los datos de la tarjeta e inténtalo de nuevo.',
+    };
+    const tokenizeSpy = jest
+      .spyOn(services, 'tokenizeCard')
+      .mockRejectedValueOnce(new apiClient.ApiError(tokenProblem))
+      .mockResolvedValueOnce(aTokenizedCard());
+    const paySpy = jest
+      .spyOn(services, 'payWithCard')
       .mockResolvedValue(aTransaction({ status: 'APPROVED' }) as unknown as Transaction);
 
-    const first = await store.dispatch(payTransactionThunk());
+    const first = await store.dispatch(payTransactionThunk(validCardInput));
     expect(first).toBeNull();
+    expect(paySpy).not.toHaveBeenCalled();
     expect(store.getState().transaction).toMatchObject({
       paymentStatus: 'ERROR',
-      error: { title: 'Pago no completado' },
+      error: tokenProblem,
     });
     expect(store.getState().checkout.step).toBe('CHECKOUT');
-    expect(confirmSpy).not.toHaveBeenCalled();
 
-    const retry = await store.dispatch(payTransactionThunk());
+    const retry = await store.dispatch(payTransactionThunk(validCardInput));
     expect(retry?.status).toBe('APPROVED');
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(tokenizeSpy).toHaveBeenCalledTimes(2);
+    expect(paySpy).toHaveBeenCalledTimes(1);
   });
 
-  it('si la confirmación falla (p. ej. pasarela caída) devuelve null, guarda el ProblemDetail y permite reintentar', async () => {
+  it('si el cobro falla (p. ej. pasarela caída) devuelve null, guarda el ProblemDetail y permite reintentar', async () => {
     const store = preparedStore();
     const gatewayProblem: ProblemDetail = {
       type: 't',
@@ -646,15 +662,13 @@ describe('payTransactionThunk', () => {
       status: 502,
       detail: 'Intenta de nuevo',
     };
-    jest
-      .spyOn(services, 'openPaymentWidget')
-      .mockResolvedValue({ gatewayTransactionId: 'gw-1', status: 'APPROVED' });
-    const confirmSpy = jest
-      .spyOn(services, 'confirmPayment')
+    jest.spyOn(services, 'tokenizeCard').mockResolvedValue(aTokenizedCard());
+    const paySpy = jest
+      .spyOn(services, 'payWithCard')
       .mockRejectedValueOnce(new apiClient.ApiError(gatewayProblem))
       .mockResolvedValueOnce(aTransaction({ status: 'APPROVED' }) as unknown as Transaction);
 
-    const first = await store.dispatch(payTransactionThunk());
+    const first = await store.dispatch(payTransactionThunk(validCardInput));
     expect(first).toBeNull();
     expect(store.getState().transaction).toMatchObject({
       paymentStatus: 'ERROR',
@@ -662,10 +676,10 @@ describe('payTransactionThunk', () => {
     });
     expect(store.getState().checkout.step).toBe('CHECKOUT');
 
-    const retry = await store.dispatch(payTransactionThunk());
+    const retry = await store.dispatch(payTransactionThunk(validCardInput));
     expect(retry?.status).toBe('APPROVED');
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
-    expect(confirmSpy.mock.calls[1]![1]).toBe('gw-1');
+    expect(paySpy).toHaveBeenCalledTimes(2);
+    expect(paySpy.mock.calls[1]).toEqual([UUID_TRANSACTION, validCardToken, 1]);
   });
 });
 

@@ -48,6 +48,8 @@ describe('logger config', () => {
         'req.headers.authorization',
         'req.headers["x-origin-verify"]',
         'req.body.cardToken',
+        'req.body.card',
+        'req.body.card.*',
       ]),
     );
   });

@@ -21,7 +21,7 @@ import {
   transition,
 } from './domain/transaction';
 import { presentTransaction } from './presentation/transaction.presenter';
-import { buildWidgetConfig, calculateIntegritySignature } from './domain/widget-config';
+import { calculateIntegritySignature } from './domain/payment-signature';
 
 describe('calculateCharges', () => {
   it('suma las líneas del carrito + cargo base + envío, siempre en centavos', () => {
@@ -265,13 +265,7 @@ describe('Transaction y presenter', () => {
   });
 });
 
-describe('widget de pago (config pública y firma de integridad)', () => {
-  const params = {
-    scriptUrl: 'https://checkout.test.local/widget.js',
-    publicKey: 'pub_test_key',
-    integritySecret: 'test_integrity_secret',
-  };
-
+describe('firma de integridad del pago', () => {
   it('calculateIntegritySignature es SHA-256(reference + amountInCents + currency + secret)', () => {
     // Vector conocido calculado con sha256sum
     const expected = createHash('sha256')
@@ -282,27 +276,9 @@ describe('widget de pago (config pública y firma de integridad)', () => {
     ).toBe(expected);
   });
 
-  it('buildWidgetConfig expone solo valores públicos y la firma del servidor', () => {
-    const config = buildWidgetConfig(aTransaction(), params);
-    expect(config).toEqual({
-      scriptUrl: 'https://checkout.test.local/widget.js',
-      publicKey: 'pub_test_key',
-      currency: 'COP',
-      amountInCents: 1_820_000,
-      reference: 'CHK-20261215-000001',
-      signatureIntegrity: calculateIntegritySignature(
-        'CHK-20261215-000001',
-        1_820_000,
-        'COP',
-        'test_integrity_secret',
-      ),
-    });
-    expect(JSON.stringify(config)).not.toContain('test_integrity_secret');
-  });
-
-  it('presentTransaction incluye el widget cuando se pasa y null si no', () => {
-    const widget = buildWidgetConfig(aTransaction(), params);
-    expect(presentTransaction(aTransaction(), widget).widget).toEqual(widget);
-    expect(presentTransaction(aTransaction()).widget).toBeNull();
+  it('presentTransaction no expone la firma ni configuración interna', () => {
+    const response = presentTransaction(aTransaction());
+    expect(response).not.toHaveProperty('widget');
+    expect(JSON.stringify(response)).not.toContain('integrity');
   });
 });

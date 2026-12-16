@@ -19,7 +19,6 @@ function buildConfig(overrides: Record<string, string> = {}): AppConfig {
     ORIGIN_VERIFY_ENABLED: 'true',
     ORIGIN_SECRET: 'origin-secret-0123456789',
     PAYMENT_GATEWAY_BASE_URL: 'https://gateway.test.local/v1',
-    PAYMENT_GATEWAY_WIDGET_URL: 'https://checkout.test.local/widget.js',
     PAYMENT_GATEWAY_PUBLIC_KEY: 'pub',
     PAYMENT_GATEWAY_PRIVATE_KEY: 'prv',
     PAYMENT_GATEWAY_INTEGRITY_SECRET: 'i',

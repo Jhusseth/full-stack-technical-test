@@ -91,11 +91,6 @@ variable "gateway_base_url" {
   default = "https://sandbox.example.invalid/v1"
 }
 
-variable "gateway_widget_url" {
-  type        = string
-  default     = "https://checkout.sandbox.example.invalid/widget.js"
-  description = "URL del script widget.js de la pasarela (pública)"
-}
 
 variable "origin_secret" {
   type        = string

@@ -9,11 +9,16 @@ interface PaymentBackdropProps {
   status: PaymentStatus;
   error: ProblemDetail | null;
   onRetry: () => void;
-  onDismiss: () => void;
+  onDismissError: () => void;
 }
 
-/** Backdrop que bloquea la pantalla mientras se procesa el pago y muestra el error con reintento. */
-export function PaymentBackdrop({ status, error, onRetry, onDismiss }: PaymentBackdropProps) {
+/**
+ * Backdrop (Material Design) del pago:
+ * - PROCESSING: bloquea la pantalla mientras la pasarela procesa el cobro.
+ * - ERROR: explicación y reintento idempotente con la misma transacción PENDING.
+ * El resumen previo al pago es el paso 4 del modal de checkout.
+ */
+export function PaymentBackdrop({ status, error, onRetry, onDismissError }: PaymentBackdropProps) {
   if (status === 'ERROR') {
     return (
       <Backdrop title="No pudimos procesar el pago">
@@ -28,7 +33,7 @@ export function PaymentBackdrop({ status, error, onRetry, onDismiss }: PaymentBa
             veces.
           </p>
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-            <Button variant="ghost" onClick={onDismiss}>
+            <Button variant="ghost" onClick={onDismissError}>
               Volver al resumen
             </Button>
             <Button variant="accent" onClick={onRetry}>

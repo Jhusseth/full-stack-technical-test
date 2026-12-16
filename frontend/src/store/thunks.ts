@@ -7,6 +7,7 @@ import type {
   Transaction,
 } from '../domain/models';
 import { createRequestId, toProblem } from '../infrastructure/http/api-client';
+import { normalizeCard, type CardInput } from '../domain/card';
 import { clearCart } from './cartSlice';
 import {
   catalogFailed,
@@ -143,21 +144,22 @@ export const startCheckoutThunk =
   };
 
 /**
- * Paga con el widget de la pasarela: abre el iframe con la configuración firmada por el backend,
- * espera el resultado y pide al backend que verifique la transacción en la pasarela y aplique
- * stock/entrega/estado. Nuestro código nunca ve ni guarda datos de tarjeta.
+ * Paga la transacción PENDING con tarjeta: primero tokeniza la tarjeta en el navegador
+ * directamente contra la pasarela (llave pública) y luego envía solo el token al backend, que
+ * cobra con la llave privada y aplica stock/entrega/estado. El PAN/CVC nunca se envían a
+ * nuestro backend ni se guardan en Redux o localStorage.
  */
 export const payTransactionThunk =
-  (): AppThunk<Promise<Transaction | null>> => async (dispatch, getState) => {
-    const { checkout, transaction } = getState();
-    const widget = transaction.transaction?.widget ?? null;
-    if (!checkout.transactionId || !checkout.idempotencyKey || !widget) {
+  (card: CardInput, installments = 1): AppThunk<Promise<Transaction | null>> =>
+  async (dispatch, getState) => {
+    const { checkout } = getState();
+    if (!checkout.transactionId) {
       dispatch(
         paymentFailed({
           type: 'https://errors.checkout-platform.local/missing-payment-data',
           title: 'Faltan datos de pago',
           status: 0,
-          detail: 'No hay una transacción pendiente con la pasarela. Vuelve a intentarlo.',
+          detail: 'No hay una transacción pendiente. Vuelve a intentarlo.',
         }),
       );
       return null;
@@ -165,27 +167,16 @@ export const payTransactionThunk =
 
     dispatch(paymentStarted());
     try {
-      const result = await services.openPaymentWidget(widget);
-      if (!result) {
-        dispatch(
-          paymentFailed({
-            type: 'https://errors.checkout-platform.local/payment-cancelled',
-            title: 'Pago no completado',
-            status: 0,
-            detail:
-              'Cerraste la ventana de pago sin completar la transacción. Puedes intentarlo de nuevo.',
-          }),
-        );
-        return null;
-      }
-      const confirmed = await services.confirmPayment(
+      const tokenized = await services.tokenizeCard(normalizeCard(card));
+      const paid = await services.payWithCard(
         checkout.transactionId,
-        result.gatewayTransactionId,
+        tokenized.token,
+        installments,
       );
-      dispatch(paymentSucceeded(confirmed));
+      dispatch(paymentSucceeded(paid));
       dispatch(clearCart());
       dispatch(setStep('RESULT'));
-      return confirmed;
+      return paid;
     } catch (error) {
       dispatch(paymentFailed(toProblem(error)));
       return null;

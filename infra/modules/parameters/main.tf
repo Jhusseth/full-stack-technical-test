@@ -37,10 +37,6 @@ variable "gateway_base_url" {
   type = string
 }
 
-variable "gateway_widget_url" {
-  type        = string
-  description = "URL del script widget.js de la pasarela (pública)"
-}
 
 variable "tags" {
   type    = map(string)
@@ -59,7 +55,6 @@ locals {
   plain_parameters = {
     "gateway/public-key" = var.gateway_public_key
     "gateway/base-url"   = var.gateway_base_url
-    "gateway/widget-url" = var.gateway_widget_url
   }
 }
 

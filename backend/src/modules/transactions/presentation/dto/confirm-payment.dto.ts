@@ -3,7 +3,7 @@ import { IsString, Length } from 'class-validator';
 
 export class ConfirmPaymentDto {
   @ApiProperty({
-    description: 'Id de la transacción en la pasarela (lo devuelve el widget al finalizar)',
+    description: 'Id de la transacción en la pasarela con el que se verifica el pago',
     minLength: 3,
     maxLength: 64,
   })

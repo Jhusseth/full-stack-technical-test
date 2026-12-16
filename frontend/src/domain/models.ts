@@ -20,16 +20,6 @@ export interface TransactionItem {
   lineTotalCents: number;
 }
 
-/** Configuración pública que devuelve el backend para abrir el widget de la pasarela. */
-export interface PaymentWidgetConfig {
-  scriptUrl: string;
-  publicKey: string;
-  currency: string;
-  amountInCents: number;
-  reference: string;
-  signatureIntegrity: string;
-}
-
 export interface Transaction {
   id: string;
   reference: string;
@@ -44,8 +34,6 @@ export interface Transaction {
   cardLast4: string | null;
   failureReason: string | null;
   createdAt: string;
-  /** Config del widget de pago; solo viene cuando la transacción está PENDING. */
-  widget: PaymentWidgetConfig | null;
 }
 
 export interface CustomerInput {

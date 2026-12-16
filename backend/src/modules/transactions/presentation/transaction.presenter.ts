@@ -1,5 +1,4 @@
 import type { Transaction } from '../domain/transaction';
-import type { PaymentWidgetConfig } from '../domain/widget-config';
 
 export interface TransactionItemResponse {
   productId: string;
@@ -23,15 +22,10 @@ export interface TransactionResponse {
   cardLast4: string | null;
   failureReason: string | null;
   createdAt: string;
-  /** Configuración del widget de pago; solo presente mientras la transacción es PENDING. */
-  widget: PaymentWidgetConfig | null;
 }
 
 /** Proyección pública: nunca expone idempotencyKey, requestHash ni datos internos. */
-export function presentTransaction(
-  transaction: Transaction,
-  widget: PaymentWidgetConfig | null = null,
-): TransactionResponse {
+export function presentTransaction(transaction: Transaction): TransactionResponse {
   const props = transaction.toProps();
   return {
     id: props.id,
@@ -53,6 +47,5 @@ export function presentTransaction(
     cardLast4: props.cardLast4,
     failureReason: props.failureReason,
     createdAt: props.createdAt.toISOString(),
-    widget,
   };
 }

@@ -25,20 +25,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - name: Configurar Node 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: '.nvmrc'
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
+          cache: pnpm
+          cache-dependency-path: e2e/pnpm-lock.yaml
 
       - name: Instalar dependencias y navegadores
         run: |
-          npm ci
-          npx playwright install --with-deps chromium firefox webkit
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
 
       - name: Ejecutar E2E contra prod
-        run: npx playwright test
+        run: pnpm exec playwright test
         env:
           E2E_BASE_URL: ${{ vars.APP_URL }}
 
