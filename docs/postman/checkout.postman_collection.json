@@ -1,0 +1,208 @@
+{
+  "info": {
+    "name": "Checkout Platform — API v1",
+    "description": "Colección de la API de checkout. Configura la variable baseUrl (por ejemplo https://dxxxx.cloudfront.net/api/v1 o http://localhost:3000/api/v1).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api/v1"
+    },
+    {
+      "key": "originSecret",
+      "value": ""
+    },
+    {
+      "key": "productId",
+      "value": ""
+    },
+    {
+      "key": "transactionId",
+      "value": ""
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "{{$guid}}"
+    }
+  ],
+  "item": [
+    {
+      "name": "Productos",
+      "item": [
+        {
+          "name": "Listar productos",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/products"
+          }
+        },
+        {
+          "name": "Obtener producto",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/products/{{productId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Clientes",
+      "item": [
+        {
+          "name": "Crear o actualizar cliente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"cliente@correo.com\",\n  \"fullName\": \"Ana Pérez\",\n  \"phone\": \"+573001112233\"\n}"
+            },
+            "url": "{{baseUrl}}/customers"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Transacciones",
+      "item": [
+        {
+          "name": "Crear transacción PENDING (carrito)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.id) { pm.collectionVariables.set('transactionId', body.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"customer\": {\n    \"email\": \"cliente@correo.com\",\n    \"fullName\": \"Ana Pérez\",\n    \"phone\": \"+573001112233\"\n  },\n  \"delivery\": {\n    \"addressLine\": \"Cra 7 # 45-10\",\n    \"city\": \"Bogotá\",\n    \"department\": \"Cundinamarca\",\n    \"postalCode\": \"110111\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/transactions"
+          }
+        },
+        {
+          "name": "Consultar transacción",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/transactions/{{transactionId}}"
+          }
+        },
+        {
+          "name": "Consultar entrega",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/transactions/{{transactionId}}/delivery"
+          }
+        },
+        {
+          "name": "Confirmar pago (verifica en pasarela)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gatewayTransactionId\": \"gw_1234567890\"\n}"
+            },
+            "url": "{{baseUrl}}/transactions/{{transactionId}}/confirm"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Salud",
+      "item": [
+        {
+          "name": "Liveness",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/health/liveness"
+          }
+        },
+        {
+          "name": "Readiness",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Origin-Verify",
+                "value": "{{originSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/health/readiness"
+          }
+        }
+      ]
+    }
+  ]
+}

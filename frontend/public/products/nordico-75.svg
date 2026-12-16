@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400" role="img" aria-label="Teclado mecánico Nórdico 75">
+  <rect width="640" height="400" fill="#E8ECF1"/>
+  <rect x="110" y="140" width="420" height="150" rx="18" fill="#0F172A"/>
+  <g fill="#F8FAFC">
+    <rect x="130" y="160" width="44" height="34" rx="6"/><rect x="182" y="160" width="44" height="34" rx="6"/><rect x="234" y="160" width="44" height="34" rx="6"/><rect x="286" y="160" width="44" height="34" rx="6"/><rect x="338" y="160" width="44" height="34" rx="6"/><rect x="390" y="160" width="44" height="34" rx="6"/><rect x="442" y="160" width="68" height="34" rx="6" fill="#A16207"/>
+    <rect x="130" y="202" width="68" height="34" rx="6"/><rect x="206" y="202" width="44" height="34" rx="6"/><rect x="258" y="202" width="44" height="34" rx="6"/><rect x="310" y="202" width="44" height="34" rx="6"/><rect x="362" y="202" width="44" height="34" rx="6"/><rect x="414" y="202" width="52" height="34" rx="6"/><rect x="474" y="202" width="36" height="34" rx="6" fill="#A16207"/>
+    <rect x="130" y="244" width="88" height="30" rx="6"/><rect x="226" y="244" width="216" height="30" rx="6"/><rect x="450" y="244" width="60" height="30" rx="6" fill="#A16207"/>
+  </g>
+</svg>

@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: checkout-postgres
+    environment:
+      POSTGRES_USER: checkout
+      POSTGRES_PASSWORD: checkout
+      POSTGRES_DB: checkout
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U checkout -d checkout']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # API conectada a la pasarela real de sandbox.
+  # Las credenciales salen del archivo .env de la raíz (ignorado por git); nunca del repo.
+  backend:
+    build:
+      context: ./backend
+    container_name: checkout-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: postgresql://checkout:checkout@postgres:5432/checkout?schema=public
+      ORIGIN_VERIFY_ENABLED: 'false'
+      ORIGIN_SECRET: local-origin-secret-123456
+      ENABLE_DOCS: 'true'
+      TRUST_PROXY: '1'
+      PAYMENT_GATEWAY_BASE_URL: ${PAYMENT_GATEWAY_BASE_URL:?Define PAYMENT_GATEWAY_BASE_URL en .env (URL base /v1 del sandbox)}
+      PAYMENT_GATEWAY_WIDGET_URL: ${PAYMENT_GATEWAY_WIDGET_URL:?Define PAYMENT_GATEWAY_WIDGET_URL en .env (URL del widget.js de la pasarela)}
+      PAYMENT_GATEWAY_PUBLIC_KEY: ${PAYMENT_GATEWAY_PUBLIC_KEY:?Define PAYMENT_GATEWAY_PUBLIC_KEY en .env}
+      PAYMENT_GATEWAY_PRIVATE_KEY: ${PAYMENT_GATEWAY_PRIVATE_KEY:?Define PAYMENT_GATEWAY_PRIVATE_KEY en .env}
+      PAYMENT_GATEWAY_INTEGRITY_SECRET: ${PAYMENT_GATEWAY_INTEGRITY_SECRET:?Define PAYMENT_GATEWAY_INTEGRITY_SECRET en .env}
+      PAYMENT_GATEWAY_EVENTS_SECRET: ${PAYMENT_GATEWAY_EVENTS_SECRET:?Define PAYMENT_GATEWAY_EVENTS_SECRET en .env}
+    ports:
+      - '3000:3000'
+    command: sh -c "npm run prisma:migrate && npm run prisma:seed && node dist/main.js"
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/api/v1/health/liveness || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # SPA: recibe la config firmada del widget (URL del script, llave pública, monto, referencia y
+  # firma) en runtime en la respuesta de POST /api/v1/transactions; no necesita variables VITE_
+  # de la pasarela.
+  frontend:
+    image: node:24-alpine
+    container_name: checkout-frontend
+    working_dir: /app
+    depends_on:
+      - backend
+    environment:
+      VITE_API_BASE_URL: /api/v1
+      VITE_PROXY_TARGET: http://backend:3000
+    volumes:
+      - ./frontend:/app
+    ports:
+      - '8080:5173'
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0 --port 5173"
+
+volumes:
+  pgdata:

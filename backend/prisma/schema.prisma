@@ -1,0 +1,123 @@
+// Esquema Prisma — Checkout Platform
+// Importes en centavos (BigInt). Restricciones CHECK añadidas en la migración SQL inicial.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Product {
+  id           String         @id @default(uuid()) @db.Uuid
+  sku          String         @unique @db.VarChar(32)
+  name         String         @db.VarChar(120)
+  description  String?
+  imageUrl     String?        @db.VarChar(500)
+  priceCents   BigInt
+  stock        Int
+  version      Int            @default(0)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime          @updatedAt
+  items        TransactionItem[]
+  movements    StockMovement[]
+
+  @@index([createdAt])
+}
+
+model Customer {
+  id           String        @id @default(uuid()) @db.Uuid
+  email        String        @unique @db.VarChar(254)
+  fullName     String        @db.VarChar(120)
+  phone        String?       @db.VarChar(20)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+}
+
+model Transaction {
+  id                   String            @id @default(uuid()) @db.Uuid
+  reference            String            @unique @db.VarChar(64)
+  idempotencyKey       String            @unique @db.VarChar(64)
+  requestHash          String            @db.VarChar(64)
+  customerId           String            @db.Uuid
+  productAmountCents   BigInt
+  baseFeeCents         BigInt
+  deliveryFeeCents     BigInt
+  totalCents           BigInt
+  currency             String            @default("COP") @db.Char(3)
+  status               TransactionStatus
+  gatewayTransactionId String?           @unique @db.VarChar(64)
+  cardBrand            String?           @db.VarChar(16)
+  cardLast4            String?           @db.Char(4)
+  failureReason        String?           @db.VarChar(255)
+  version              Int               @default(0)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  customer             Customer          @relation(fields: [customerId], references: [id])
+  items                TransactionItem[]
+  delivery             Delivery?
+  movements            StockMovement[]
+
+  @@index([status, createdAt])
+  @@index([customerId])
+}
+
+model TransactionItem {
+  id             String      @id @default(uuid()) @db.Uuid
+  transactionId  String      @db.Uuid
+  productId      String      @db.Uuid
+  name           String      @db.VarChar(120)
+  unitPriceCents BigInt
+  quantity       Int
+  lineTotalCents BigInt
+  transaction    Transaction @relation(fields: [transactionId], references: [id])
+  product        Product     @relation(fields: [productId], references: [id])
+
+  @@index([transactionId])
+  @@index([productId])
+}
+
+model Delivery {
+  id            String         @id @default(uuid()) @db.Uuid
+  transactionId String         @unique @db.Uuid
+  addressLine   String         @db.VarChar(200)
+  city          String         @db.VarChar(80)
+  department    String         @db.VarChar(80)
+  postalCode    String?        @db.VarChar(10)
+  notes         String?        @db.VarChar(255)
+  status        DeliveryStatus
+  createdAt     DateTime       @default(now())
+  transaction   Transaction    @relation(fields: [transactionId], references: [id])
+}
+
+model StockMovement {
+  id            String       @id @default(uuid()) @db.Uuid
+  productId     String       @db.Uuid
+  transactionId String?      @db.Uuid
+  delta         Int
+  reason        String       @db.VarChar(32)
+  createdAt     DateTime     @default(now())
+  product       Product      @relation(fields: [productId], references: [id])
+  transaction   Transaction? @relation(fields: [transactionId], references: [id])
+
+  @@index([productId])
+}
+
+enum TransactionStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  ERROR
+  VOIDED
+}
+
+enum DeliveryStatus {
+  PENDING_ASSIGNMENT
+  ASSIGNED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}

@@ -1,0 +1,13 @@
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL =
+  'postgresql://checkout:checkout@localhost:5432/checkout_test?schema=public';
+process.env.ORIGIN_VERIFY_ENABLED = 'false';
+process.env.ORIGIN_SECRET = 'test-origin-secret-0123456789';
+process.env.ENABLE_DOCS = 'false';
+process.env.PAYMENT_GATEWAY_BASE_URL = 'https://gateway.test.local/v1';
+process.env.PAYMENT_GATEWAY_WIDGET_URL = 'https://checkout.test.local/widget.js';
+process.env.PAYMENT_GATEWAY_PUBLIC_KEY = 'pub_test_placeholder';
+process.env.PAYMENT_GATEWAY_PRIVATE_KEY = 'prv_test_placeholder';
+process.env.PAYMENT_GATEWAY_INTEGRITY_SECRET = 'integrity_test_placeholder';
+process.env.PAYMENT_GATEWAY_EVENTS_SECRET = 'events_test_secret';
+process.env.LOG_LEVEL = 'silent';

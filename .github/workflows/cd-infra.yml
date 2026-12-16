@@ -1,0 +1,87 @@
+name: CD Infra
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Acción de Terraform'
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply]
+      confirm_destroy:
+        description: 'Escribir DESTROY para ejecutar terraform destroy (cierre de la prueba)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cd-infra-prod
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+jobs:
+  terraform:
+    name: Terraform ${{ inputs.action }} (entorno prod con aprobación manual)
+    runs-on: ubuntu-latest
+    environment: prod
+    defaults:
+      run:
+        working-directory: infra/envs/prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Credenciales AWS por OIDC
+        uses: aws-actions/configure-aws-credentials@ff717079ee2060e4bcee96c4779b553acc87447c # v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: '1.10.5'
+          terraform_wrapper: false
+
+      - name: terraform init (estado remoto S3 con bloqueo nativo)
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=prod/terraform.tfstate" \
+            -backend-config="region=${{ env.AWS_REGION }}"
+
+      - name: terraform plan
+        if: inputs.action == 'plan' || inputs.confirm_destroy != 'DESTROY'
+        run: terraform plan -input=false -no-color -out=tfplan
+        env:
+          TF_VAR_database_url: ${{ secrets.TF_VAR_DATABASE_URL }}
+          TF_VAR_gateway_private_key: ${{ secrets.TF_VAR_GATEWAY_PRIVATE_KEY }}
+          TF_VAR_gateway_integrity_secret: ${{ secrets.TF_VAR_GATEWAY_INTEGRITY_SECRET }}
+          TF_VAR_gateway_events_secret: ${{ secrets.TF_VAR_GATEWAY_EVENTS_SECRET }}
+          TF_VAR_origin_secret: ${{ secrets.TF_VAR_ORIGIN_SECRET }}
+
+      - name: terraform apply (solo con acción apply)
+        if: inputs.action == 'apply' && inputs.confirm_destroy != 'DESTROY'
+        run: terraform apply -input=false -auto-approve tfplan
+        env:
+          TF_VAR_database_url: ${{ secrets.TF_VAR_DATABASE_URL }}
+          TF_VAR_gateway_private_key: ${{ secrets.TF_VAR_GATEWAY_PRIVATE_KEY }}
+          TF_VAR_gateway_integrity_secret: ${{ secrets.TF_VAR_GATEWAY_INTEGRITY_SECRET }}
+          TF_VAR_gateway_events_secret: ${{ secrets.TF_VAR_GATEWAY_EVENTS_SECRET }}
+          TF_VAR_origin_secret: ${{ secrets.TF_VAR_ORIGIN_SECRET }}
+
+      - name: terraform destroy (cierre de la prueba)
+        if: inputs.confirm_destroy == 'DESTROY'
+        run: terraform destroy -input=false -auto-approve
+        env:
+          TF_VAR_database_url: ${{ secrets.TF_VAR_DATABASE_URL }}
+          TF_VAR_gateway_private_key: ${{ secrets.TF_VAR_GATEWAY_PRIVATE_KEY }}
+          TF_VAR_gateway_integrity_secret: ${{ secrets.TF_VAR_GATEWAY_INTEGRITY_SECRET }}
+          TF_VAR_gateway_events_secret: ${{ secrets.TF_VAR_GATEWAY_EVENTS_SECRET }}
+          TF_VAR_origin_secret: ${{ secrets.TF_VAR_ORIGIN_SECRET }}

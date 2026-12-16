@@ -1,0 +1,22 @@
+{
+  "name": "checkout-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Checkout con tarjeta — monorepo (React SPA + NestJS API + Terraform)",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "prepare": "husky || true",
+    "commitlint": "commitlint --from HEAD~1 --to HEAD --verbose",
+    "test:frontend": "npm --prefix frontend run test:coverage",
+    "test:backend": "npm --prefix backend run test:coverage",
+    "lint": "npm --prefix frontend run lint && npm --prefix backend run lint",
+    "e2e": "npm --prefix e2e run test"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.6.1",
+    "@commitlint/config-conventional": "^19.6.0",
+    "husky": "^9.1.7"
+  }
+}

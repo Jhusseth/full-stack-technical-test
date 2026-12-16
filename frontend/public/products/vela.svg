@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400" role="img" aria-label="Cafetera de precisión Vela">
+  <rect width="640" height="400" fill="#F8FAFC"/>
+  <rect x="200" y="70" width="240" height="260" rx="28" fill="#0F172A"/>
+  <circle cx="320" cy="150" r="36" fill="#A16207"/>
+  <rect x="246" y="210" width="148" height="86" rx="16" fill="#E8ECF1"/>
+  <rect x="262" y="226" width="116" height="12" rx="6" fill="#475569"/>
+  <rect x="262" y="250" width="76" height="10" rx="5" fill="#94A3B8"/>
+  <rect x="262" y="268" width="96" height="10" rx="5" fill="#94A3B8"/>
+</svg>

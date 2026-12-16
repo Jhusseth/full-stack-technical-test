@@ -1,0 +1,53 @@
+#IDE
+.vscode
+.idea
+
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Builds
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# OS
+.DS_Store
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Playwright
+e2e/playwright-report/
+e2e/test-results/
+e2e/blob-report/
+e2e/.auth/
+
+# Prisma local
+backend/prisma/dev.db
+
+# Herramientas locales de validación
+.tools/

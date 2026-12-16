@@ -1,0 +1,22 @@
+# Copiar a terraform.tfvars (ignorado por git) o pasar con TF_VAR_*.
+# NUNCA subir valores reales al repositorio.
+
+aws_region        = "us-east-1"
+availability_zone = "us-east-1a"
+project           = "checkout-platform"
+environment       = "prod"
+owner             = "jhusseth"
+github_repo       = "jhusseth/full-stack-technial-test"
+alert_email       = "tu-correo@ejemplo.com"
+image_tag         = "bootstrap"
+instance_type     = "t3.micro"
+price_class       = "PriceClass_100"
+
+# Secretos: definir por variables de entorno (TF_VAR_*) en el job de Terraform.
+# database_url             = "postgresql://usuario:clave@host:5432/checkout?sslmode=require"
+# gateway_public_key       = "pub_test_..."
+# gateway_private_key      = "prv_test_..."
+# gateway_integrity_secret = "..."
+# gateway_events_secret    = "..."
+# origin_secret            = "<openssl rand -hex 32>"
+# terraform_state_bucket   = "checkout-platform-tfstate-<account-id>"

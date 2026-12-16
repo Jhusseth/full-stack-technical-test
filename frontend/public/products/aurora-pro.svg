@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400" role="img" aria-label="Audífonos Aurora Pro">
+  <rect width="640" height="400" fill="#0F172A"/>
+  <circle cx="320" cy="200" r="130" fill="#1E3A8A" opacity="0.55"/>
+  <path d="M220 220v-30a100 100 0 01200 0v30" fill="none" stroke="#F8FAFC" stroke-width="18" stroke-linecap="round"/>
+  <rect x="196" y="208" width="56" height="96" rx="24" fill="#A16207"/>
+  <rect x="388" y="208" width="56" height="96" rx="24" fill="#A16207"/>
+</svg>

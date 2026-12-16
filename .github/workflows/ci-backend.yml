@@ -1,0 +1,89 @@
+name: CI Backend
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/ci-backend.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, arquitectura, pruebas (cobertura ≥ 80 %) y build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql://checkout:checkout@localhost:5432/checkout_test?schema=public
+      ORIGIN_VERIFY_ENABLED: 'false'
+      ORIGIN_SECRET: 'ci-origin-secret-0123456789'
+      PAYMENT_GATEWAY_BASE_URL: https://gateway.test.local
+      PAYMENT_GATEWAY_PUBLIC_KEY: pub_test_placeholder
+      PAYMENT_GATEWAY_PRIVATE_KEY: prv_test_placeholder
+      PAYMENT_GATEWAY_INTEGRITY_SECRET: integrity_test_placeholder
+      PAYMENT_GATEWAY_EVENTS_SECRET: events_test_placeholder
+      LOG_LEVEL: silent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Configurar Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Generar cliente Prisma
+        run: npm run prisma:generate
+
+      - name: Validar esquema Prisma
+        run: npm run prisma:validate
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Prettier
+        run: npm run format:check
+
+      - name: TypeScript
+        run: npm run typecheck
+
+      - name: Pruebas unitarias y de integración con cobertura
+        run: npm run test:coverage
+
+      - name: Pruebas contra PostgreSQL real (Testcontainers)
+        run: RUN_DB_TESTS=1 npx jest test/db.integration.spec.ts --coverage=false
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: 'true'
+
+      - name: Reglas de arquitectura (dependency-cruiser)
+        run: npm run test:arch
+
+      - name: Auditoría de dependencias
+        run: npm run audit
+
+      - name: Build
+        run: npm run build
+
+      - name: Construir imagen Docker
+        run: docker build -t checkout-api:ci .
+
+      - name: Escaneo de imagen con Trivy
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: checkout-api:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH

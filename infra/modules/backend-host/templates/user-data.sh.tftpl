@@ -1,0 +1,97 @@
+#!/bin/bash
+# User-data de la instancia backend (se ejecuta como root al arrancar).
+set -euo pipefail
+
+export AWS_REGION="${region}"
+export AWS_DEFAULT_REGION="${region}"
+
+# 1) Asociar la IP elástica a esta instancia (la IP y el DNS no cambian al reemplazarla).
+TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+aws ec2 associate-address --region "$AWS_REGION" --instance-id "$INSTANCE_ID" --allocation-id "${eip_allocation_id}" --allow-reassociation
+
+# 2) Registrar la instancia en el cluster ECS.
+echo "ECS_CLUSTER=${cluster_name}" > /etc/ecs/ecs.config
+systemctl enable --now ecs || true
+
+# 3) Instalar Caddy y el agente de CloudWatch.
+dnf install -y caddy amazon-cloudwatch-agent
+mkdir -p /var/log/caddy
+chown -R caddy:caddy /var/log/caddy
+chmod 750 /var/log/caddy
+
+# 4) Secreto X-Origin-Verify desde SSM (nunca queda en el user-data ni en el repo).
+mkdir -p /etc/caddy/private
+aws ssm get-parameter \
+  --name "${origin_secret_parameter}" \
+  --with-decryption \
+  --query 'Parameter.Value' \
+  --output text | tr -d '\n' > /etc/caddy/private/origin-secret
+chown root:caddy /etc/caddy/private/origin-secret
+chmod 440 /etc/caddy/private/origin-secret
+
+# 5) Caddy escucha SOLO en el puerto 80:
+#    - Rechaza con 403 cualquier petición sin el X-Origin-Verify correcto (1.ª capa).
+#    - Hace reverse_proxy a NestJS en 127.0.0.1:3000 (puerto no expuesto en el SG).
+#    - Access log JSON para CloudWatch; sin cabecera Server.
+cat > /etc/caddy/Caddyfile <<'CADDY'
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	@missing not header X-Origin-Verify {file./etc/caddy/private/origin-secret}
+	respond @missing "Forbidden" 403
+
+	header {
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:3000 {
+		header_up X-Real-IP {remote_host}
+	}
+
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+		format json
+	}
+}
+CADDY
+
+caddy validate --config /etc/caddy/Caddyfile
+systemctl enable --now caddy
+systemctl reload caddy || systemctl restart caddy
+
+# 6) Agente de CloudWatch: access log de Caddy + métricas de memoria/disco.
+cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'CW'
+{
+  "agent": { "metrics_collection_interval": 60 },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/caddy/access.log",
+            "log_group_name": "${caddy_log_group}",
+            "log_stream_name": "{instance_id}"
+          }
+        ]
+      }
+    }
+  },
+  "metrics": {
+    "metrics_collected": {
+      "mem": { "measurement": ["mem_used_percent"] },
+      "disk": { "measurement": ["used_percent"], "resources": ["/"] }
+    }
+  }
+}
+CW
+
+systemctl enable --now amazon-cloudwatch-agent
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json || true
