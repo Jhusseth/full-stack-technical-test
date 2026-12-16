@@ -8,7 +8,7 @@ al backend solo llega el token; el backend crea la transacción contra el API de
 la firma de integridad y la llave privada, y consulta el estado final. **El PAN/CVC nunca llega
 a nuestros servidores**, no se persiste ni se registra en logs. Pasarela en modo **sandbox** (sin
 dinero real). Monorepo con **React 19 + Vite** (frontend), **NestJS 11** (backend hexagonal +
-Railway Oriented Programming) e **infraestructura Terraform** en AWS (CloudFront + S3 + EC2
+Railway Oriented Programming) e **infraestructura CloudFormation** en AWS (CloudFront + S3 + EC2
 `t3.micro` con ECS en modo host + Caddy).
 
 > Nomenclatura: el repositorio y el código no usan el nombre de la pasarela; se usan términos
@@ -443,11 +443,11 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 |----------|------------|-------|
 | `ci-frontend.yml` | push (excepto `master`) y PR `frontend/**` | push: `pnpm install --frozen-lockfile` → Jest con cobertura · PR: además ESLint → Prettier → Stylelint → `tsc` → `pnpm audit --audit-level=high` → build |
 | `ci-backend.yml` | push (excepto `master`) y PR `backend/**` | push: `pnpm install --frozen-lockfile` → Prisma generate → Jest cobertura · PR: además Prisma validate → ESLint → Prettier → `tsc` → Testcontainers → dependency-cruiser → `pnpm audit` → build → Docker + Trivy |
-| `ci-infra.yml` | PR `infra/**` | `terraform fmt -check` → `init` → `validate` → `tflint` → `checkov` → `plan` (si hay rol OIDC) |
+| `ci-infra.yml` | PR `infra/cloudformation/**` | `cfn-lint` → `checkov` (framework `cloudformation`) → changeset de solo lectura (si hay rol OIDC) |
 | `codeql.yml` | PR (`master`, `develop`, `certification`) / push `master` / semanal | CodeQL `javascript-typescript` (SARIF como artefacto) |
 | `cd-backend.yml` | push `master` (`backend/**`) o manual | Build → push ECR (SHA inmutable) → **tarea ECS de migración** (`prisma migrate deploy`) → nueva definición de tarea → `update-service` + `wait services-stable` → smoke test readiness |
 | `cd-frontend.yml` | push `master` (`frontend/**`) o manual | Build → `s3 sync` (assets `immutable`, `index.html` `no-cache`) → invalidación CloudFront → verificación de cabeceras |
-| `cd-infra.yml` | `workflow_dispatch` (entorno `prod` con aprobación) | `terraform init/plan/apply` desde plan guardado; `destroy` solo escribiendo `DESTROY` |
+| `cd-infra.yml` | `workflow_dispatch` (entorno `prod` con aprobación) | `preview` (changeset sin ejecutar) / `deploy` (`aws cloudformation deploy`); `delete-stack` solo escribiendo `DESTROY` |
 | `ci-e2e.yml` | tras `cd-frontend` o manual | Playwright en 3 motores + perfiles móviles contra `prod`; reporte como artefacto |
 
 **Reglas:** AWS por **OIDC** (sin llaves de larga duración); acciones de terceros fijadas por SHA;
@@ -458,11 +458,10 @@ CI, revisión, historial lineal y sin push directo; commits validados con commit
 
 **Variables de repositorio (no secretas):** `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REPOSITORY`,
 `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `MIGRATION_FAMILY`, `SPA_BUCKET`,
-`CLOUDFRONT_DISTRIBUTION_ID`, `APP_URL`, `TF_STATE_BUCKET`.
+`CLOUDFRONT_DISTRIBUTION_ID`, `APP_URL`.
 
-**Secrets de GitHub (solo para `cd-infra`, nunca se usan en código):** `TF_VAR_DATABASE_URL`,
-`TF_VAR_GATEWAY_PRIVATE_KEY`, `TF_VAR_GATEWAY_INTEGRITY_SECRET`,
-`TF_VAR_GATEWAY_EVENTS_SECRET`, `TF_VAR_ORIGIN_SECRET`.
+**Secrets de GitHub (solo para `cd-infra`, nunca se usan en código):** `DATABASE_URL`,
+`GATEWAY_PRIVATE_KEY`, `GATEWAY_INTEGRITY_SECRET`, `GATEWAY_EVENTS_SECRET`, `ORIGIN_SECRET`.
 
 **Parámetros en AWS SSM Parameter Store** (`/checkout/prod/…`, los secretos como `SecureString`
 cifrados con `alias/aws/ssm`; los lee el agente de ECS al iniciar la tarea):
@@ -481,29 +480,40 @@ cifrados con `alias/aws/ssm`; los lee el agente de ECS al iniciar la tarea):
 
 ## 8. Despliegue
 
-```bash
-# Estado remoto (una vez): bucket S3 versionado y cifrado
-aws s3 mb s3://<TF_STATE_BUCKET> --region us-east-1
-aws s3api put-bucket-versioning --bucket <TF_STATE_BUCKET> --versioning-configuration Status=Enabled
+CloudFormation gestiona su propio estado (no requiere bucket de estado). El detalle completo
+está en `infra/cloudformation/README.md`.
 
-cd infra/envs/prod
-terraform init -backend-config="bucket=<TF_STATE_BUCKET>" -backend-config="key=prod/terraform.tfstate" -backend-config="region=us-east-1"
-export TF_VAR_database_url="postgresql://…?sslmode=require"
-export TF_VAR_origin_secret="$(openssl rand -hex 32)"
-export TF_VAR_gateway_private_key="…" TF_VAR_gateway_integrity_secret="…" TF_VAR_gateway_events_secret="…"
-terraform plan -out=tfplan && terraform apply tfplan
+```bash
+STACK_NAME=checkout-platform-prod
+
+# Vista previa (changeset sin ejecutar)
+bash infra/cloudformation/scripts/changeset-preview.sh \
+  "$STACK_NAME" infra/cloudformation/template.yaml
+
+# Despliegue (crea o actualiza el stack)
+aws cloudformation deploy \
+  --stack-name "$STACK_NAME" \
+  --template-file infra/cloudformation/template.yaml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --no-fail-on-empty-changeset \
+  --parameter-overrides \
+    "DatabaseUrl=postgresql://…?sslmode=require" \
+    "OriginSecret=$(openssl rand -hex 32)" \
+    "GatewayPrivateKey=…" \
+    "GatewayIntegritySecret=…" \
+    "GatewayEventsSecret=…"
 ```
 
-- Salidas: `cloudfront_url`, `api_url`, `cloudfront_distribution_id`, `backend_eip`, `ecr_repository_url`,
-  `github_deploy_role_arn`, etc.
-- Tras el primer `apply`, carga las variables de repositorio de GitHub y haz push a `master` para
-  que `cd-backend` publique la primera imagen y `cd-frontend` publique la SPA.
+- Salidas: `CloudFrontUrl`, `ApiUrl`, `CloudFrontDistributionId`, `BackendEip`, `EcrRepositoryUrl`,
+  `EcsClusterName`, `EcsServiceName`, `MigrationTaskFamily`, etc.
+- Tras el primer despliegue, carga las variables de repositorio de GitHub y haz push a `master`
+  para que `cd-backend` publique la primera imagen y `cd-frontend` publique la SPA.
 - **URLs de la prueba** (rellenar tras el despliegue):
   - SPA: `https://<distribution>.cloudfront.net/`
   - API: `https://<distribution>.cloudfront.net/api/v1`
   - Mozilla Observatory: _pendiente de ejecutar sobre la URL desplegada_ (objetivo A/A+).
-- **Cierre:** `terraform destroy` en `infra/envs/prod` (o `cd-infra` con `confirm_destroy=DESTROY`)
-  y liberar la EIP.
+- **Cierre:** `bash infra/cloudformation/scripts/delete-stack.sh checkout-platform-prod` (o
+  `cd-infra` con `confirm_destroy=DESTROY`).
 
 ### Costo estimado (2 semanas, us-east-1, un solo entorno)
 
@@ -575,7 +585,7 @@ contrato de la pasarela:
 El modelo de ambientes es el de la pasarela: **una URL base `/v1` y cuatro llaves por
 ambiente**. Sandbox: `pub_test_…`, `prv_test_…`, `test_integrity_…`, `test_events_…`; producción:
 `pub_prod_…`, `prv_prod_…`, `prod_integrity_…`, `prod_events_…`. Cambiar de ambiente es cambiar
-esos 5 valores en `.env` (o en SSM/Terraform en prod):
+esos 5 valores en `.env` (o en los parámetros SSM/CloudFormation en prod):
 
 | Variable | Qué poner |
 |----------|-----------|
@@ -626,7 +636,7 @@ ECS, instancia ASG, créditos de CPU t3.
 ├── frontend/                 React 19 + Vite + Redux Toolkit + Tailwind + Jest
 ├── backend/                  NestJS 11 + Prisma + neverthrow + Jest
 ├── e2e/                      Playwright (3 motores + perfiles móviles)
-├── infra/                    Terraform: modules/* y envs/prod
+├── infra/                    CloudFormation (cloudformation/) · Terraform legado (modules/, envs/)
 ├── docker-compose.yml        Postgres + backend (sandbox real vía .env) + frontend
 └── README.md
 ```

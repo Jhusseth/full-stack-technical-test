@@ -1,0 +1,18 @@
+[
+  { "ParameterKey": "Project", "ParameterValue": "checkout-platform" },
+  { "ParameterKey": "Environment", "ParameterValue": "prod" },
+  { "ParameterKey": "Owner", "ParameterValue": "jhusseth" },
+  { "ParameterKey": "AvailabilityZone", "ParameterValue": "us-east-1a" },
+  { "ParameterKey": "InstanceType", "ParameterValue": "t3.micro" },
+  { "ParameterKey": "PriceClass", "ParameterValue": "PriceClass_100" },
+  { "ParameterKey": "ImageTag", "ParameterValue": "bootstrap" },
+  { "ParameterKey": "AlertEmail", "ParameterValue": "tu-correo@ejemplo.com" },
+  { "ParameterKey": "CloudFrontPrefixListId", "ParameterValue": "" },
+  { "ParameterKey": "GatewayBaseUrl", "ParameterValue": "https://sandbox.example.invalid/v1" },
+  { "ParameterKey": "GatewayPublicKey", "ParameterValue": "pub_test_placeholder" },
+  { "ParameterKey": "DatabaseUrl", "ParameterValue": "postgresql://REPLACE_USER:REPLACE_PASSWORD@REPLACE_HOST:5432/checkout?sslmode=require" },
+  { "ParameterKey": "GatewayPrivateKey", "ParameterValue": "prv_test_placeholder" },
+  { "ParameterKey": "GatewayIntegritySecret", "ParameterValue": "integrity_test_placeholder" },
+  { "ParameterKey": "GatewayEventsSecret", "ParameterValue": "events_test_placeholder" },
+  { "ParameterKey": "OriginSecret", "ParameterValue": "REPLACE_WITH_AT_LEAST_32_RANDOM_CHARS" }
+]
