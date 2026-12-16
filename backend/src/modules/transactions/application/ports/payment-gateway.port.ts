@@ -34,6 +34,8 @@ export interface ChargeCardTokenCommand {
   customer: GatewayCustomerInput;
   /** Token de tarjeta generado en el navegador con la llave pública de la pasarela. */
   cardToken: string;
+  /** Número de cuotas con las que se cobra la tarjeta (1 = pago único). */
+  installments: number;
 }
 
 export interface PaymentGatewayPort {

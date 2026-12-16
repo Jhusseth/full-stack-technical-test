@@ -6,9 +6,12 @@ import {
   brandLabel,
   detectCardBrand,
   formatCardNumber,
+  formatExpiry,
   normalizeCard,
+  parseExpiry,
   type CardInput,
 } from '../../domain/card';
+import { formatMoney } from '../../domain/models';
 import { calculateCartTotals } from '../../domain/pricing';
 import { toProblem } from '../../infrastructure/http/api-client';
 import { Alert } from '../../shared/ui/Alert';
@@ -28,6 +31,7 @@ import {
   contactSchema,
   deliveryDefaults,
   deliverySchema,
+  INSTALLMENT_OPTIONS,
   type CardValues,
   type ContactValues,
   type DeliveryValues,
@@ -37,6 +41,7 @@ export const CHECKOUT_STEPS = [
   { id: 'contact', label: 'Contacto' },
   { id: 'delivery', label: 'Entrega' },
   { id: 'card', label: 'Tarjeta' },
+  { id: 'summary', label: 'Resumen' },
 ] as const;
 
 interface FieldProps {
@@ -64,8 +69,8 @@ function Field({ id, label, error, className = '', children }: FieldProps) {
 }
 
 /**
- * Modal de checkout con stepper de 3 pasos:
- *   1) Contacto → 2) Entrega → 3) Tarjeta → Backdrop con resumen y botón "Pagar".
+ * Modal de checkout con stepper de 4 pasos:
+ *   1) Contacto → 2) Entrega → 3) Tarjeta → 4) Resumen con botón "Pagar".
  * Cada paso valida antes de continuar y "Atrás" conserva lo escrito. Los datos de tarjeta viven
  * solo en memoria (estado del componente y de react-hook-form): nunca se persisten en Redux ni
  * en localStorage. Al pagar se tokenizan en el navegador con la llave pública de la pasarela y
@@ -82,9 +87,11 @@ export function CheckoutModal() {
   const [rootError, setRootError] = useState<string | null>(null);
   const [showBackdrop, setShowBackdrop] = useState(false);
   const [card, setCard] = useState<CardInput | null>(null);
+  const [installments, setInstallments] = useState<number>(1);
 
   const isProcessing = paymentStatus === 'PROCESSING';
   const totals = calculateCartTotals(checkout.items);
+  const perInstallmentCents = Math.round(totals.totalCents / installments);
 
   const contactForm = useForm<ContactValues>({
     resolver: zodResolver(contactSchema),
@@ -162,7 +169,7 @@ export function CheckoutModal() {
     setCurrentStep((current) => Math.max(1, current - 1));
   };
 
-  const processPayment = async (cardToCharge: CardInput) => {
+  const processPayment = async (cardToCharge: CardInput, installmentsToCharge: number) => {
     if (!checkout.customer || !checkout.delivery || checkout.items.length === 0) {
       setRootError('Completa tus datos de contacto, entrega y carrito antes de pagar.');
       setShowBackdrop(false);
@@ -187,7 +194,7 @@ export function CheckoutModal() {
       dispatch(paymentFailed(toProblem(error)));
       return;
     }
-    const paid = await dispatch(payTransactionThunk(cardToCharge));
+    const paid = await dispatch(payTransactionThunk(cardToCharge, installmentsToCharge));
     if (paid) {
       navigate('/checkout/result');
     }
@@ -199,22 +206,35 @@ export function CheckoutModal() {
       return;
     }
     setRootError(null);
-    const normalized = normalizeCard(values);
+    const { expMonth, expYear } = parseExpiry(values.expiry);
+    const normalized = normalizeCard({
+      number: values.number,
+      cardHolder: values.cardHolder,
+      cvc: values.cvc,
+      expMonth,
+      expYear,
+    });
     setCard(normalized);
+    setInstallments(values.installments);
     dispatch(clearPaymentError());
-    setShowBackdrop(true);
+    setCurrentStep(4);
   });
 
   const handlePay = () => {
     if (card) {
-      void processPayment(card);
+      void processPayment(card, installments);
     }
   };
 
   const retry = () => {
     if (card) {
-      void processPayment(card);
+      void processPayment(card, installments);
     }
+  };
+
+  const dismissError = () => {
+    setShowBackdrop(false);
+    dispatch(clearPaymentError());
   };
 
   return (
@@ -474,43 +494,34 @@ export function CheckoutModal() {
               />
             </Field>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <Field
-                id="card-exp-month"
-                label="Mes"
-                error={cardForm.formState.errors.expMonth?.message}
+                id="card-expiry"
+                label="Vencimiento"
+                error={cardForm.formState.errors.expiry?.message}
               >
-                <input
-                  id="card-exp-month"
-                  inputMode="numeric"
-                  autoComplete="cc-exp-month"
-                  placeholder="MM"
-                  maxLength={2}
-                  className="field-input"
-                  aria-invalid={cardForm.formState.errors.expMonth ? 'true' : undefined}
-                  aria-describedby={
-                    cardForm.formState.errors.expMonth ? 'card-exp-month-error' : undefined
-                  }
-                  {...cardForm.register('expMonth')}
-                />
-              </Field>
-              <Field
-                id="card-exp-year"
-                label="Año"
-                error={cardForm.formState.errors.expYear?.message}
-              >
-                <input
-                  id="card-exp-year"
-                  inputMode="numeric"
-                  autoComplete="cc-exp-year"
-                  placeholder="AA"
-                  maxLength={4}
-                  className="field-input"
-                  aria-invalid={cardForm.formState.errors.expYear ? 'true' : undefined}
-                  aria-describedby={
-                    cardForm.formState.errors.expYear ? 'card-exp-year-error' : undefined
-                  }
-                  {...cardForm.register('expYear')}
+                <Controller
+                  control={cardForm.control}
+                  name="expiry"
+                  render={({ field }) => (
+                    <input
+                      id="card-expiry"
+                      inputMode="numeric"
+                      autoComplete="cc-exp"
+                      placeholder="12/30"
+                      maxLength={5}
+                      className="field-input"
+                      aria-invalid={cardForm.formState.errors.expiry ? 'true' : undefined}
+                      aria-describedby={
+                        cardForm.formState.errors.expiry ? 'card-expiry-error' : undefined
+                      }
+                      name={field.name}
+                      ref={field.ref}
+                      value={field.value}
+                      onBlur={field.onBlur}
+                      onChange={(event) => field.onChange(formatExpiry(event.target.value))}
+                    />
+                  )}
                 />
               </Field>
               <Field id="card-cvc" label="CVC" error={cardForm.formState.errors.cvc?.message}>
@@ -528,15 +539,119 @@ export function CheckoutModal() {
               </Field>
             </div>
 
+            <Field
+              id="card-installments"
+              label="Cuotas"
+              error={cardForm.formState.errors.installments?.message}
+            >
+              <select
+                id="card-installments"
+                className="field-input"
+                aria-invalid={cardForm.formState.errors.installments ? 'true' : undefined}
+                aria-describedby={
+                  cardForm.formState.errors.installments ? 'card-installments-error' : undefined
+                }
+                {...cardForm.register('installments', { valueAsNumber: true })}
+              >
+                {INSTALLMENT_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {option === 1 ? '1 cuota' : `${option} cuotas`} de{' '}
+                    {formatMoney(Math.round(totals.totalCents / option))}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
             <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-between">
               <Button variant="ghost" onClick={goBack} disabled={isProcessing}>
                 Atrás
               </Button>
               <Button type="submit" variant="accent">
-                Revisar y pagar
+                Continuar al resumen
               </Button>
             </div>
           </form>
+        )}
+
+        {step === 4 && card && (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <h3 className="font-heading text-lg font-semibold">Resumen de pago</h3>
+              <p className="text-sm text-ink-muted">Revisa tu pedido antes de pagar.</p>
+            </div>
+
+            <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+              {checkout.items.length === 0 ? (
+                <p className="text-sm text-ink-muted">Tu carrito está vacío.</p>
+              ) : (
+                <ul className="flex flex-col gap-2 text-sm">
+                  {checkout.items.map((item) => (
+                    <li key={item.productId} className="flex justify-between gap-3">
+                      <span className="text-ink-muted">
+                        {item.name}{' '}
+                        <span className="font-semibold text-ink">× {item.quantity}</span>
+                      </span>
+                      <span className="shrink-0 font-semibold">
+                        {formatMoney(item.lineTotalCents)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <dl className="flex flex-col gap-1.5 border-t border-line pt-3 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-ink-muted">Productos</dt>
+                  <dd className="font-semibold">{formatMoney(totals.productAmountCents)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ink-muted">Cargo base</dt>
+                  <dd className="font-semibold">{formatMoney(totals.baseFeeCents)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ink-muted">Envío</dt>
+                  <dd className="font-semibold">{formatMoney(totals.deliveryFeeCents)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ink-muted">Tarjeta</dt>
+                  <dd className="font-semibold">
+                    {brandLabel(detectCardBrand(card.number)) ?? 'Tarjeta'} ••••{' '}
+                    {card.number.slice(-4)}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ink-muted">Cuotas</dt>
+                  <dd className="font-semibold">
+                    {installments === 1 ? '1 cuota' : `${installments} cuotas`} de{' '}
+                    {formatMoney(perInstallmentCents)}
+                  </dd>
+                </div>
+                <div className="mt-1 flex justify-between border-t border-line pt-2 font-heading text-base font-semibold">
+                  <dt>Total</dt>
+                  <dd data-testid="checkout-total">{formatMoney(totals.totalCents)}</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="rounded-lg border border-line bg-surface-muted px-4 py-3 text-sm text-ink-muted">
+              <p>
+                Pago procesado en modo sandbox: no se realizará ningún cobro real. Tus datos de
+                tarjeta solo se envían a la pasarela para completar el pago y no se almacenan.
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-between">
+              <Button variant="ghost" onClick={goBack} disabled={isProcessing}>
+                Atrás
+              </Button>
+              <Button
+                variant="accent"
+                onClick={handlePay}
+                disabled={isProcessing || checkout.items.length === 0}
+              >
+                Pagar {formatMoney(totals.totalCents)}
+              </Button>
+            </div>
+          </div>
         )}
       </Modal>
 
@@ -544,13 +659,8 @@ export function CheckoutModal() {
         <PaymentBackdrop
           status={paymentStatus}
           error={paymentError}
-          items={checkout.items}
-          totals={totals}
-          onPay={handlePay}
           onRetry={retry}
-          onDismissError={() => dispatch(clearPaymentError())}
-          onEdit={() => setShowBackdrop(false)}
-          payDisabled={checkout.items.length === 0}
+          onDismissError={dismissError}
         />
       )}
     </>

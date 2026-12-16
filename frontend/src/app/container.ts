@@ -14,7 +14,11 @@ export interface CheckoutServices {
   startCheckout(input: CreateTransactionInput, idempotencyKey: string): Promise<Transaction>;
   /** Tokeniza la tarjeta directamente contra la pasarela (nunca sale hacia nuestro backend). */
   tokenizeCard(card: CardInput): Promise<TokenizedCard>;
-  payWithCard(transactionId: string, cardToken: string): Promise<Transaction>;
+  payWithCard(
+    transactionId: string,
+    cardToken: string,
+    installments?: number,
+  ): Promise<Transaction>;
   recoverCheckout(transactionId: string): Promise<Transaction>;
 }
 
@@ -32,7 +36,8 @@ export function createServices(): CheckoutServices {
     getProduct: (id) => loadCatalog.getById(id),
     startCheckout: (input, key) => startCheckout.execute(input, key),
     tokenizeCard: (card) => tokenizer.tokenize(card),
-    payWithCard: (transactionId, cardToken) => payments.payWithCard(transactionId, cardToken),
+    payWithCard: (transactionId, cardToken, installments) =>
+      payments.payWithCard(transactionId, cardToken, installments),
     recoverCheckout: (id) => recoverCheckout.execute(id),
   };
 }

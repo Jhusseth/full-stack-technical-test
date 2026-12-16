@@ -11,10 +11,10 @@ export class HttpPaymentAdapter implements PaymentPort {
     });
   }
 
-  payWithCard(transactionId: string, cardToken: string): Promise<Transaction> {
+  payWithCard(transactionId: string, cardToken: string, installments = 1): Promise<Transaction> {
     return apiRequest<Transaction>(`/transactions/${encodeURIComponent(transactionId)}/pay`, {
       method: 'POST',
-      body: { cardToken },
+      body: { cardToken, installments },
     });
   }
 

@@ -77,20 +77,22 @@ async function goToCardStep(store: ReturnType<typeof makeTestStore>, withTwoItem
   await screen.findByRole('heading', { name: 'Datos de la tarjeta' });
 }
 
-function fillCard(overrides: Partial<typeof validCardInput> = {}) {
-  const card = { ...validCardInput, ...overrides };
-  fillField('Número de tarjeta', card.number);
-  fillField('Nombre del titular', card.cardHolder);
-  fillField('Mes', card.expMonth);
-  fillField('Año', card.expYear);
-  fillField('CVC', card.cvc);
+function fillCard(
+  overrides: { number?: string; expiry?: string; cardHolder?: string; cvc?: string } = {},
+) {
+  const expiry =
+    overrides.expiry ?? `${validCardInput.expMonth}/${validCardInput.expYear.slice(-2)}`;
+  fillField('Número de tarjeta', overrides.number ?? validCardInput.number);
+  fillField('Nombre del titular', overrides.cardHolder ?? validCardInput.cardHolder);
+  fillField('Vencimiento', expiry);
+  fillField('CVC', overrides.cvc ?? validCardInput.cvc);
 }
 
 describe('LandingPage', () => {
   it('muestra hero, garantías, cómo funciona, testimonios y CTA con enlaces a productos', async () => {
     const { container } = renderWithStore(<App />, { route: '/' });
     expect(
-      screen.getByRole('heading', { level: 1, name: /Tu compra, lista en tres pasos/ }),
+      screen.getByRole('heading', { level: 1, name: /Tu compra, lista en cuatro pasos/ }),
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Explorar productos' })).toHaveAttribute(
       'href',
@@ -105,7 +107,7 @@ describe('LandingPage', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Elige tus productos' })).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: 'Completa tus datos en 3 pasos' }),
+      screen.getByRole('heading', { name: 'Completa tus datos en 4 pasos' }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: 'Paga con tarjeta de forma segura' }),
@@ -118,7 +120,7 @@ describe('LandingPage', () => {
       'href',
       '/products',
     );
-    expect(screen.getByText('3 pasos')).toBeInTheDocument();
+    expect(screen.getByText('4 pasos')).toBeInTheDocument();
     expect(screen.getByText('0')).toBeInTheDocument();
     expect(container.querySelector('main')).toBeInTheDocument();
   });
@@ -292,12 +294,12 @@ describe('ProductsPage y carrito', () => {
   });
 });
 
-describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () => {
+describe('CheckoutModal con stepper de 4 pasos y pago directo con tarjeta', () => {
   beforeEach(() => {
     jest.spyOn(services, 'tokenizeCard').mockResolvedValue(aTokenizedCard());
   });
 
-  it('recorre Contacto → Entrega → Tarjeta → backdrop Resumen: detecta VISA, crea PENDING y paga con tarjeta', async () => {
+  it('recorre Contacto → Entrega → Tarjeta → Resumen: detecta VISA, elige cuotas, crea PENDING y paga con tarjeta', async () => {
     const store = makeTestStore();
     jest.spyOn(services, 'listProducts').mockResolvedValue([productA as never]);
     const startSpy = jest
@@ -313,7 +315,7 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     await goToCardStep(store, true);
 
     const nav = screen.getByRole('navigation', { name: 'Progreso del checkout' });
-    expect(within(nav).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(nav).getAllByRole('listitem')).toHaveLength(4);
     expect(within(nav).getAllByRole('listitem')[2]).toHaveAttribute('aria-current', 'step');
     expect(screen.getByRole('heading', { name: 'Datos de la tarjeta' })).toBeInTheDocument();
     expect(screen.queryByTestId('card-brand')).not.toBeInTheDocument();
@@ -321,16 +323,30 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     fillCard();
     expect(screen.getByTestId('card-brand')).toHaveTextContent('Visa');
     expect(screen.getByLabelText('Visa detectada')).toBeInTheDocument();
+    expect(screen.getByLabelText('Vencimiento')).toHaveValue('12/35');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
-    const summary = await screen.findByRole('alertdialog', { name: 'Resumen de pago' });
-    expect(within(summary).getByTestId('checkout-total')).toHaveTextContent('368.000');
-    expect(within(summary).getByText(/Audífonos Aurora Pro/)).toBeInTheDocument();
-    expect(within(summary).getByText(/Teclado Nórdico/)).toBeInTheDocument();
-    expect(within(summary).getAllByText('× 1')).toHaveLength(2);
+    // El selector de cuotas ofrece 1, 2, 3, 6 y 12 con el valor de cada cuota
+    const installmentsSelect = screen.getByLabelText('Cuotas');
+    expect(within(installmentsSelect).getAllByRole('option')).toHaveLength(5);
+    expect(
+      within(installmentsSelect).getByRole('option', { name: /3 cuotas/ }),
+    ).toBeInTheDocument();
+    await userEvent.selectOptions(installmentsSelect, '3');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
+    const summaryHeading = await screen.findByRole('heading', { name: 'Resumen de pago' });
+    expect(summaryHeading).toBeInTheDocument();
+    expect(screen.getByText('Paso 4 de 4 · Resumen')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Finalizar compra' });
+    expect(within(dialog).getByTestId('checkout-total')).toHaveTextContent('368.000');
+    expect(within(dialog).getByText(/Audífonos Aurora Pro/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Teclado Nórdico/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText('× 1')).toHaveLength(2);
+    expect(within(dialog).getByText(/Visa •••• 4242/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/3 cuotas de/)).toBeInTheDocument();
     expect(paySpy).not.toHaveBeenCalled();
 
-    await userEvent.click(within(summary).getByRole('button', { name: /Pagar/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Pagar/ }));
     expect(
       await screen.findByRole('alertdialog', { name: 'Procesando tu pago' }),
     ).toBeInTheDocument();
@@ -347,7 +363,7 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
       },
       expect.any(String),
     );
-    await waitFor(() => expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken));
+    await waitFor(() => expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken, 3));
 
     resolvePayment(
       aTransaction({
@@ -383,7 +399,7 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
 
     await userEvent.click(screen.getByRole('button', { name: 'Continuar con el pago' }));
     const dialog = await screen.findByRole('dialog', { name: 'Finalizar compra' });
-    expect(within(dialog).getByText('Paso 1 de 3 · Contacto')).toBeInTheDocument();
+    expect(within(dialog).getByText('Paso 1 de 4 · Contacto')).toBeInTheDocument();
 
     // Paso 1 vacío → errores
     await userEvent.click(screen.getByRole('button', { name: 'Continuar a entrega' }));
@@ -426,35 +442,40 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     await screen.findByRole('heading', { name: 'Datos de la tarjeta' });
     expect(store.getState().checkout.delivery).toEqual(validDelivery);
 
-    // Paso 3: errores de validación de tarjeta
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
+    // Paso 3: errores de validación de tarjeta (vencimiento único MM/AA)
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
     expect(await screen.findByText('Ingresa un número de tarjeta válido.')).toBeInTheDocument();
     expect(
       screen.getByText('El nombre del titular debe tener entre 2 y 120 caracteres.'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Mes inválido (01-12).')).toBeInTheDocument();
-    expect(screen.getByText('Año inválido (AA).')).toBeInTheDocument();
+    expect(screen.getByText('Vencimiento inválido (MM/AA).')).toBeInTheDocument();
     expect(screen.getByText('CVC inválido (3 o 4 dígitos).')).toBeInTheDocument();
+
+    // El vencimiento se auto-formatea como MM/AA al escribir
+    fillField('Vencimiento', '1230');
+    expect(screen.getByLabelText('Vencimiento')).toHaveValue('12/30');
 
     // Detección MasterCard y rechazo de Luhn inválido
     fillField('Número de tarjeta', '5555555555554444');
     expect(screen.getByTestId('card-brand')).toHaveTextContent('Mastercard');
     fillCard({ number: '4242424242424241' });
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
     expect(await screen.findByText('Ingresa un número de tarjeta válido.')).toBeInTheDocument();
 
     // Tarjeta vencida
-    fillCard({ expMonth: '11', expYear: '2020' });
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
+    fillCard({ expiry: '11/20' });
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
     expect(await screen.findByText('La tarjeta está vencida.')).toBeInTheDocument();
 
-    // Tarjeta válida → backdrop resumen; "Volver" regresa al paso de tarjeta conservando datos
+    // Tarjeta válida → paso 4 Resumen; "Atrás" regresa a tarjeta conservando los datos
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
-    await screen.findByRole('alertdialog', { name: 'Resumen de pago' });
-    await userEvent.click(screen.getByRole('button', { name: 'Volver' }));
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
+    await screen.findByRole('heading', { name: 'Resumen de pago' });
+    expect(screen.getByText('Paso 4 de 4 · Resumen')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Atrás' }));
+    expect(await screen.findByRole('heading', { name: 'Datos de la tarjeta' })).toBeInTheDocument();
     expect(screen.getByLabelText('Número de tarjeta')).toHaveValue('4242 4242 4242 4242');
+    expect(screen.getByLabelText('Vencimiento')).toHaveValue('12/35');
     expect(screen.getByLabelText('Nombre del titular')).toHaveValue('Ana Pérez');
 
     // Atrás desde tarjeta conserva entrega y contacto
@@ -483,9 +504,9 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
       );
     const paySpy = jest.spyOn(services, 'payWithCard');
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
-    const summary = await screen.findByRole('alertdialog', { name: 'Resumen de pago' });
-    await userEvent.click(within(summary).getByRole('button', { name: /Pagar/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Finalizar compra' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /Pagar/ }));
 
     const errorDialog = await screen.findByRole('alertdialog', {
       name: 'No pudimos procesar el pago',
@@ -494,7 +515,8 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     expect(paySpy).not.toHaveBeenCalled();
 
     await userEvent.click(within(errorDialog).getByRole('button', { name: 'Volver al resumen' }));
-    expect(await screen.findByRole('alertdialog', { name: 'Resumen de pago' })).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Resumen de pago' })).toBeInTheDocument();
   });
 
   it('error al cobrar (pasarela caída): backdrop con error y reintento idempotente con la misma transacción', async () => {
@@ -514,9 +536,9 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
       .mockResolvedValueOnce(aTransaction({ status: 'APPROVED' }) as never);
 
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
-    const summary = await screen.findByRole('alertdialog', { name: 'Resumen de pago' });
-    await userEvent.click(within(summary).getByRole('button', { name: /Pagar/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Finalizar compra' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /Pagar/ }));
 
     const errorDialog = await screen.findByRole('alertdialog', {
       name: 'No pudimos procesar el pago',
@@ -526,8 +548,8 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     await userEvent.click(within(errorDialog).getByRole('button', { name: 'Reintentar pago' }));
     expect(await screen.findByRole('heading', { name: '¡Pago aprobado!' })).toBeInTheDocument();
     expect(paySpy).toHaveBeenCalledTimes(2);
-    expect(paySpy.mock.calls[0]).toEqual([UUID_TRANSACTION, validCardToken]);
-    expect(paySpy.mock.calls[1]).toEqual([UUID_TRANSACTION, validCardToken]);
+    expect(paySpy.mock.calls[0]).toEqual([UUID_TRANSACTION, validCardToken, 1]);
+    expect(paySpy.mock.calls[1]).toEqual([UUID_TRANSACTION, validCardToken, 1]);
     expect(startSpy).toHaveBeenCalledTimes(1);
     expect(recoverSpy).toHaveBeenCalledWith(UUID_TRANSACTION);
   });
@@ -548,9 +570,9 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
       );
 
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
-    const summary = await screen.findByRole('alertdialog', { name: 'Resumen de pago' });
-    await userEvent.click(within(summary).getByRole('button', { name: /Pagar/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Finalizar compra' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /Pagar/ }));
     const errorDialog = await screen.findByRole('alertdialog', {
       name: 'No pudimos procesar el pago',
     });
@@ -586,9 +608,9 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
       .mockResolvedValue(aTransaction({ status: 'APPROVED' }) as never);
 
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
-    const summary = await screen.findByRole('alertdialog', { name: 'Resumen de pago' });
-    await userEvent.click(within(summary).getByRole('button', { name: /Pagar/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Finalizar compra' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /Pagar/ }));
 
     const errorDialog = await screen.findByRole('alertdialog', {
       name: 'No pudimos procesar el pago',
@@ -601,7 +623,7 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     await userEvent.click(within(errorDialog).getByRole('button', { name: 'Reintentar pago' }));
     expect(await screen.findByRole('heading', { name: '¡Pago aprobado!' })).toBeInTheDocument();
     expect(tokenizeSpy).toHaveBeenCalledTimes(2);
-    expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken);
+    expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken, 1);
   });
 
   it('tras un refresh en el paso de tarjeta recupera la transacción PENDING y permite pagar', async () => {
@@ -642,17 +664,17 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     renderWithStore(<App />, { store, route: '/products' });
     // El modal se abre directamente en el paso 3 (tarjeta) y la entrega/contacto siguen guardados
     expect(await screen.findByRole('heading', { name: 'Datos de la tarjeta' })).toBeInTheDocument();
-    expect(screen.getByText('Paso 3 de 3 · Tarjeta')).toBeInTheDocument();
+    expect(screen.getByText('Paso 3 de 4 · Tarjeta')).toBeInTheDocument();
     expect(recoverSpy).toHaveBeenCalledWith(UUID_TRANSACTION);
 
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
-    const summary = await screen.findByRole('alertdialog', { name: 'Resumen de pago' });
-    expect(within(summary).getByTestId('checkout-total')).toHaveTextContent('268.000');
-    await userEvent.click(within(summary).getByRole('button', { name: /Pagar/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Finalizar compra' });
+    expect(within(dialog).getByTestId('checkout-total')).toHaveTextContent('268.000');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Pagar/ }));
 
     expect(await screen.findByRole('heading', { name: '¡Pago aprobado!' })).toBeInTheDocument();
-    expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken);
+    expect(paySpy).toHaveBeenCalledWith(UUID_TRANSACTION, validCardToken, 1);
   });
 
   it('usa valores por defecto vacíos si no hay contacto ni entrega persistidos', async () => {
@@ -687,7 +709,7 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     renderWithStore(<App />, { store, route: '/products' });
     await screen.findByRole('heading', { name: 'Datos de la tarjeta' });
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
     expect(
       await screen.findByText('Completa tus datos de contacto, entrega y carrito antes de pagar.'),
     ).toBeInTheDocument();
@@ -702,7 +724,7 @@ describe('CheckoutModal con stepper de 3 pasos y pago directo con tarjeta', () =
     renderWithStore(<App />, { store, route: '/products' });
     await screen.findByRole('heading', { name: 'Datos de la tarjeta' });
     fillCard();
-    await userEvent.click(screen.getByRole('button', { name: 'Revisar y pagar' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al resumen' }));
     expect(
       await screen.findByText('Completa tus datos de contacto, entrega y carrito antes de pagar.'),
     ).toBeInTheDocument();

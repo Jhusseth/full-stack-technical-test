@@ -20,12 +20,12 @@ async function addFirstProductToCart(page: Page): Promise<void> {
   await expectNoHorizontalOverflow(page);
 }
 
-test.describe('Checkout con tarjeta — landing, carrito, stepper, tarjeta y resumen en backdrop', () => {
+test.describe('Checkout con tarjeta — landing, carrito, stepper, tarjeta, cuotas y resumen', () => {
   test('flujo completo: contacto → entrega → tarjeta → resumen/pago → resultado', async ({ page }) => {
     // Landing con tabs Inicio / Productos
     await page.goto('/');
     await expect(
-      page.getByRole('heading', { level: 1, name: /Tu compra, lista en tres pasos/ }),
+      page.getByRole('heading', { level: 1, name: /Tu compra, lista en cuatro pasos/ }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await page.getByRole('link', { name: 'Explorar productos' }).click();
@@ -43,11 +43,11 @@ test.describe('Checkout con tarjeta — landing, carrito, stepper, tarjeta y res
     await expect(drawer).toBeVisible();
     await expect(drawer.getByTestId('cart-subtotal')).toContainText('$');
 
-    // Abrir el modal de checkout (paso 1 de 3)
+    // Abrir el modal de checkout (paso 1 de 4)
     await drawer.getByRole('button', { name: 'Continuar con el pago' }).click();
     const modal = page.getByRole('dialog', { name: 'Finalizar compra' });
     await expect(modal).toBeVisible();
-    await expect(page.getByText('Paso 1 de 3 · Contacto')).toBeVisible();
+    await expect(page.getByText('Paso 1 de 4 · Contacto')).toBeVisible();
     await expectNoHorizontalOverflow(page);
 
     // Paso 1: contacto
@@ -59,7 +59,7 @@ test.describe('Checkout con tarjeta — landing, carrito, stepper, tarjeta y res
     await modal.getByRole('button', { name: 'Continuar a entrega' }).click();
 
     // Paso 2: entrega
-    await expect(page.getByText('Paso 2 de 3 · Entrega')).toBeVisible();
+    await expect(page.getByText('Paso 2 de 4 · Entrega')).toBeVisible();
     await page.getByLabel('Dirección').fill('Cra 7 # 45-10');
     await page.getByLabel('Ciudad').fill('Bogotá');
     await page.getByLabel('Departamento').fill('Cundinamarca');
@@ -67,26 +67,29 @@ test.describe('Checkout con tarjeta — landing, carrito, stepper, tarjeta y res
     await page.getByLabel('Indicaciones (opcional)').fill('Torre 2');
     await modal.getByRole('button', { name: 'Continuar a pago' }).click();
 
-    // Paso 3: datos de la tarjeta en nuestra UI con detección de marca
-    await expect(page.getByText('Paso 3 de 3 · Tarjeta')).toBeVisible();
+    // Paso 3: datos de la tarjeta con vencimiento único MM/AA, cuotas y detección de marca
+    await expect(page.getByText('Paso 3 de 4 · Tarjeta')).toBeVisible();
     await expect(modal.getByRole('heading', { name: 'Datos de la tarjeta' })).toBeVisible();
     await page.getByLabel('Número de tarjeta').fill('4242424242424242');
     await expect(page.getByTestId('card-brand')).toHaveText('Visa');
     await page.getByLabel('Nombre del titular').fill('ANA PEREZ');
-    await page.getByLabel('Mes').fill('12');
-    await page.getByLabel('Año').fill('35');
+    await page.getByLabel('Vencimiento').fill('1230');
+    await expect(page.getByLabel('Vencimiento')).toHaveValue('12/30');
     await page.getByLabel('CVC').fill('123');
+    await page.getByLabel('Cuotas').selectOption('3');
     await expectNoHorizontalOverflow(page);
-    await modal.getByRole('button', { name: 'Revisar y pagar' }).click();
+    await modal.getByRole('button', { name: 'Continuar al resumen' }).click();
 
-    // Backdrop con el resumen (productos + cargo base + envío + total) y botón Pagar
-    const summary = page.getByRole('alertdialog', { name: 'Resumen de pago' });
-    await expect(summary).toBeVisible();
-    await expect(summary.getByTestId('checkout-total')).toContainText('$');
-    await expect(summary.getByText('Cargo base')).toBeVisible();
-    await expect(summary.getByText('Envío')).toBeVisible();
+    // Paso 4: resumen (productos + cargo base + envío + tarjeta + cuotas + total) y botón Pagar
+    await expect(page.getByText('Paso 4 de 4 · Resumen')).toBeVisible();
+    await expect(modal.getByRole('heading', { name: 'Resumen de pago' })).toBeVisible();
+    await expect(modal.getByTestId('checkout-total')).toContainText('$');
+    await expect(modal.getByText('Cargo base')).toBeVisible();
+    await expect(modal.getByText('Envío')).toBeVisible();
+    await expect(modal.getByText(/Visa •••• 4242/)).toBeVisible();
+    await expect(modal.getByText(/3 cuotas de/)).toBeVisible();
     await expectNoHorizontalOverflow(page);
-    await summary.getByRole('button', { name: /Pagar/ }).click();
+    await modal.getByRole('button', { name: /Pagar/ }).click();
 
     // Procesando → resultado verificado por el backend contra la pasarela
     await expect(page.getByRole('heading', { name: '¡Pago aprobado!' })).toBeVisible({
@@ -119,11 +122,11 @@ test.describe('Checkout con tarjeta — landing, carrito, stepper, tarjeta y res
     await page.getByLabel('Ciudad').fill('Bogotá');
     await page.getByLabel('Departamento').fill('Cundinamarca');
     await modal.getByRole('button', { name: 'Continuar a pago' }).click();
-    await expect(page.getByText('Paso 3 de 3 · Tarjeta')).toBeVisible();
+    await expect(page.getByText('Paso 3 de 4 · Tarjeta')).toBeVisible();
     await expect(modal.getByRole('heading', { name: 'Datos de la tarjeta' })).toBeVisible();
 
     // Validación de tarjeta vacía
-    await modal.getByRole('button', { name: 'Revisar y pagar' }).click();
+    await modal.getByRole('button', { name: 'Continuar al resumen' }).click();
     await expect(modal.getByText('Ingresa un número de tarjeta válido.')).toBeVisible();
 
     // Atrás conserva los datos escritos

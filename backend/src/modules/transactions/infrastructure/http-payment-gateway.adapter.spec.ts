@@ -175,6 +175,7 @@ describe('HttpPaymentGatewayAdapter — chargeWithToken', () => {
     signatureIntegrity: 'firma_integridad',
     customer: { email: 'ana@correo.com', fullName: 'Ana Pérez', phone: '+573001112233' },
     cardToken: 'tok_test_123456',
+    installments: 3,
   };
 
   function emptyLookup() {
@@ -251,7 +252,7 @@ describe('HttpPaymentGatewayAdapter — chargeWithToken', () => {
       signature: 'firma_integridad',
       customer_email: 'ana@correo.com',
       reference: 'CHK-20261215-000001',
-      payment_method: { type: 'CARD', token: 'tok_test_123456', installments: 1 },
+      payment_method: { type: 'CARD', token: 'tok_test_123456', installments: 3 },
       acceptance_token: 'acceptance-token-1',
       customer_data: { full_name: 'Ana Pérez', phone_number: '+573001112233' },
     });

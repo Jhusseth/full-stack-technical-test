@@ -102,6 +102,7 @@ export class TransactionsController {
       this.payWithCard.execute({
         transactionId: id,
         cardToken: dto.cardToken,
+        installments: dto.installments ?? 1,
       }),
       request.originalUrl,
     );

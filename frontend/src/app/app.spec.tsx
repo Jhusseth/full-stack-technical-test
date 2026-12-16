@@ -59,7 +59,7 @@ describe('App y CheckoutRecovery', () => {
     const recoverSpy = jest.spyOn(services, 'recoverCheckout');
     renderWithStore(<App />, { route: '/' });
     expect(
-      screen.getByRole('heading', { level: 1, name: /Tu compra, lista en tres pasos/ }),
+      screen.getByRole('heading', { level: 1, name: /Tu compra, lista en cuatro pasos/ }),
     ).toBeInTheDocument();
     expect(recoverSpy).not.toHaveBeenCalled();
   });
@@ -105,7 +105,7 @@ describe('App y CheckoutRecovery', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Continuar con el pago' }));
     expect(await screen.findByRole('dialog', { name: 'Finalizar compra' })).toBeInTheDocument();
     expect(drawer).not.toBeInTheDocument();
-    expect(screen.getByText('Paso 1 de 3 · Contacto')).toBeInTheDocument();
+    expect(screen.getByText('Paso 1 de 4 · Contacto')).toBeInTheDocument();
   });
 });
 

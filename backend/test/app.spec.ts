@@ -533,7 +533,7 @@ describe('API HTTP (integración)', () => {
         .update(`${created.body.reference}51800000COPintegrity_test_placeholder`)
         .digest('hex');
 
-      const paid = await pay(txId);
+      const paid = await pay(txId, { cardToken: CARD_TOKEN, installments: 3 });
       expect(paid.status).toBe(200);
       expect(paid.body).toMatchObject({
         status: 'APPROVED',
@@ -547,6 +547,7 @@ describe('API HTTP (integración)', () => {
         signatureIntegrity: expectedSignature,
         customer: { email: 'cliente@correo.com', fullName: 'Ana Pérez', phone: '+573001112233' },
         cardToken: CARD_TOKEN,
+        installments: 3,
       });
       expect(store.products.get(PRODUCT_ID)!.stock).toBe(stockBefore - 2);
       expect(store.deliveries.get(txId)!.status).toBe('ASSIGNED');
@@ -565,6 +566,12 @@ describe('API HTTP (integración)', () => {
       expect(invalidToken.status).toBe(400);
       expect(invalidToken.body.title).toBe('Solicitud inválida');
       expect(invalidToken.body.errors._).toBeDefined();
+
+      const tooManyInstallments = await pay(created.body.id, {
+        cardToken: CARD_TOKEN,
+        installments: 40,
+      });
+      expect(tooManyInstallments.status).toBe(400);
 
       // Los datos de tarjeta en claro ya no forman parte del contrato: el whitelist los rechaza.
       const rawCard = await pay(created.body.id, {
