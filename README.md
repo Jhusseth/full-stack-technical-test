@@ -497,13 +497,15 @@ bash infra/cloudformation/scripts/changeset-preview.sh \
   "$STACK_NAME" infra/cloudformation/template.yaml
 
 # Despliegue (crea o actualiza el stack)
-# La plantilla se sube automáticamente a S3 (bucket prod-deployments-<cuenta>)
-# porque supera el límite de 51,200 bytes del templateBody inline.
-TEMPLATE_URL=$(bash infra/cloudformation/scripts/upload-template.sh \
+# La plantilla supera el límite de 51,200 bytes del templateBody inline:
+# con --s3-bucket la CLI la sube sola al bucket prod-deployments-<cuenta>
+# (se crea si no existe con upload-template.sh --bucket).
+DEPLOY_BUCKET=$(bash infra/cloudformation/scripts/upload-template.sh --bucket \
   "$STACK_NAME" infra/cloudformation/template.yaml)
 aws cloudformation deploy \
   --stack-name "$STACK_NAME" \
-  --template-url "$TEMPLATE_URL" \
+  --template-file infra/cloudformation/template.yaml \
+  --s3-bucket "$DEPLOY_BUCKET" \
   --capabilities CAPABILITY_NAMED_IAM \
   --no-fail-on-empty-changeset \
   --parameter-overrides \
