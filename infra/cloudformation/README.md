@@ -9,11 +9,15 @@ cabeceras OWASP), ECR y ECS (cluster, tareas y servicio en modo host).
 - **No requiere bucket de estado**: CloudFormation gestiona el estado del stack.
 - **No incluye el OIDC de GitHub**: se usa el rol federado ya existente
   (`vars.AWS_DEPLOY_ROLE_ARN`).
-- Los nombres de los recursos son los mismos que usaba Terraform
-  (`checkout-platform-prod-...`), por lo que las variables de GitHub
-  (`SPA_BUCKET`, `ECR_REPOSITORY`, `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`,
-  `MIGRATION_FAMILY`, `CLOUDFRONT_DISTRIBUTION_ID`) y `cd-backend`/`cd-frontend`
-  siguen funcionando sin cambios.
+- Los nombres de los recursos usan la convención `${Environment}-${Project}-...`
+  (`prod-checkout-platform-...`) para encajar con los patrones `prod-*` que
+  autoriza el rol OIDC (`infra/cloudformation/oidc/template.yml`). Tras
+  desplegar, actualiza las variables de GitHub (`SPA_BUCKET`, `ECR_REPOSITORY`,
+  `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `MIGRATION_FAMILY`,
+  `CLOUDFRONT_DISTRIBUTION_ID`) a los nuevos nombres.
+- Los parámetros SSM viven en `/prod/...` (antes `/checkout-platform/prod/...`).
+- Los log groups son `/ecs/prod-api` y `/ecs/prod-caddy`, y el bucket SPA es
+  `prod-spa-<account>-frontend`.
 - Los 5 parámetros SSM `SecureString` (`database-url`, `gateway/private-key`,
   `gateway/integrity-secret`, `gateway/events-secret`, `origin-secret`) se
   crean con un custom resource (Lambda) porque `AWS::SSM::Parameter` de
@@ -24,8 +28,10 @@ cabeceras OWASP), ECR y ECS (cluster, tareas y servicio en modo host).
 | Archivo | Uso |
 |---|---|
 | `template.yaml` | Template del stack completo |
+| `oidc/template.yml` | Rol OIDC de GitHub Actions + policies (bootstrap, una vez por cuenta) |
 | `parameters.example.json` | Ejemplo de parámetros para `create-stack` / consola (sin valores reales) |
-| `scripts/changeset-preview.sh` | Crea un changeset sin ejecutarlo e imprime los cambios |
+| `scripts/upload-template.sh` | Crea (si no existe) el bucket `prod-deployments-<cuenta>`, sube la plantilla y devuelve su URL S3 |
+| `scripts/changeset-preview.sh` | Sube la plantilla a S3, crea un changeset sin ejecutarlo e imprime los cambios |
 | `scripts/delete-stack.sh` | Vacía S3 (con versiones) y ECR y elimina el stack |
 
 ## Despliegue local
@@ -33,16 +39,20 @@ cabeceras OWASP), ECR y ECS (cluster, tareas y servicio en modo host).
 Requisitos: AWS CLI v2 y credenciales con permisos en la cuenta destino.
 
 ```bash
-STACK_NAME=checkout-platform-prod
+STACK_NAME=prod-checkout-platform
 
 # 1) Vista previa (changeset sin ejecutar)
 bash infra/cloudformation/scripts/changeset-preview.sh \
   "$STACK_NAME" infra/cloudformation/template.yaml
 
 # 2) Despliegue (crea o actualiza el stack)
+# template.yaml supera el límite de 51,200 bytes del templateBody inline:
+# se sube a S3 (bucket prod-deployments-<cuenta>, se crea si no existe) y se usa la URL.
+TEMPLATE_URL=$(bash infra/cloudformation/scripts/upload-template.sh \
+  "$STACK_NAME" infra/cloudformation/template.yaml)
 aws cloudformation deploy \
   --stack-name "$STACK_NAME" \
-  --template-file infra/cloudformation/template.yaml \
+  --template-url "$TEMPLATE_URL" \
   --capabilities CAPABILITY_NAMED_IAM \
   --no-fail-on-empty-changeset \
   --parameter-overrides \
@@ -67,9 +77,11 @@ cargar parámetros desde la consola de CloudFormation. Copia los valores reales
 solo en local o en los Secrets de GitHub.
 
 ```bash
+TEMPLATE_URL=$(bash infra/cloudformation/scripts/upload-template.sh \
+  prod-checkout-platform infra/cloudformation/template.yaml)
 aws cloudformation create-stack \
-  --stack-name checkout-platform-prod \
-  --template-body file://infra/cloudformation/template.yaml \
+  --stack-name prod-checkout-platform \
+  --template-url "$TEMPLATE_URL" \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameters file://infra/cloudformation/parameters.json
 ```
@@ -92,7 +104,7 @@ aws ec2 describe-managed-prefix-lists \
 ## Cierre / eliminación
 
 ```bash
-bash infra/cloudformation/scripts/delete-stack.sh checkout-platform-prod
+bash infra/cloudformation/scripts/delete-stack.sh prod-checkout-platform
 ```
 
 El script vacía el bucket S3 (incluidas versiones y delete markers) y el

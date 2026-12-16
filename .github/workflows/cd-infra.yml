@@ -24,7 +24,7 @@ concurrency:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  STACK_NAME: checkout-platform-prod
+  STACK_NAME: prod-checkout-platform
 
 jobs:
   cloudformation:
@@ -61,9 +61,10 @@ jobs:
       - name: CloudFormation deploy (solo con acción deploy)
         if: inputs.action == 'deploy' && inputs.confirm_destroy != 'DESTROY'
         run: |
+          TEMPLATE_URL=$(bash infra/cloudformation/scripts/upload-template.sh "$STACK_NAME" infra/cloudformation/template.yaml)
           aws cloudformation deploy \
             --stack-name "$STACK_NAME" \
-            --template-file infra/cloudformation/template.yaml \
+            --template-url "$TEMPLATE_URL" \
             --capabilities CAPABILITY_NAMED_IAM \
             --no-fail-on-empty-changeset \
             --parameter-overrides \

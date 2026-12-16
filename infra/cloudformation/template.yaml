@@ -125,7 +125,7 @@ Resources:
       EnableDnsHostnames: true
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-vpc'
+          Value: !Sub '${Environment}-${Project}-vpc'
         - Key: project
           Value: !Ref Project
         - Key: environment
@@ -140,7 +140,7 @@ Resources:
     Properties:
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-igw'
+          Value: !Sub '${Environment}-${Project}-igw'
         - Key: project
           Value: !Ref Project
         - Key: environment
@@ -165,7 +165,7 @@ Resources:
       MapPublicIpOnLaunch: true
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-public'
+          Value: !Sub '${Environment}-${Project}-public'
         - Key: project
           Value: !Ref Project
         - Key: environment
@@ -181,7 +181,7 @@ Resources:
       VpcId: !Ref Vpc
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-public-rt'
+          Value: !Sub '${Environment}-${Project}-public-rt'
         - Key: project
           Value: !Ref Project
         - Key: environment
@@ -212,7 +212,7 @@ Resources:
   BackendSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupName: !Sub '${Project}-${Environment}-backend-origin'
+      GroupName: !Sub '${Environment}-${Project}-backend-origin'
       GroupDescription: 'Origen API: HTTP 80 solo desde CloudFront; sin SSH'
       VpcId: !Ref Vpc
       SecurityGroupIngress:
@@ -230,7 +230,7 @@ Resources:
           CidrIp: 0.0.0.0/0
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-backend-origin'
+          Value: !Sub '${Environment}-${Project}-backend-origin'
         - Key: project
           Value: !Ref Project
         - Key: environment
@@ -248,7 +248,7 @@ Resources:
   SecureParameterFunctionRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub '${Project}-${Environment}-secure-ssm-role'
+      RoleName: !Sub '${Environment}-${Project}-secure-ssm-role'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -259,7 +259,7 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
-        - PolicyName: !Sub '${Project}-${Environment}-secure-ssm-inline'
+        - PolicyName: !Sub '${Environment}-${Project}-secure-ssm-inline'
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -269,7 +269,7 @@ Resources:
                   - ssm:DeleteParameter
                   - ssm:GetParameter
                 Resource:
-                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/*'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/*'
               - Effect: Allow
                 Action:
                   - kms:Encrypt
@@ -290,7 +290,7 @@ Resources:
   SecureParameterFunction:
     Type: AWS::Lambda::Function
     Properties:
-      FunctionName: !Sub '${Project}-${Environment}-secure-parameter'
+      FunctionName: !Sub '${Environment}-${Project}-secure-parameter'
       Runtime: python3.12
       Handler: index.handler
       Role: !GetAtt SecureParameterFunctionRole.Arn
@@ -359,7 +359,7 @@ Resources:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt SecureParameterFunction.Arn
-      Name: !Sub '/${Project}/${Environment}/database-url'
+      Name: !Sub '/${Environment}/database-url'
       Description: Checkout Platform — database-url (SecureString)
       KeyId: alias/aws/ssm
       Value: !Ref DatabaseUrl
@@ -368,7 +368,7 @@ Resources:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt SecureParameterFunction.Arn
-      Name: !Sub '/${Project}/${Environment}/gateway/private-key'
+      Name: !Sub '/${Environment}/gateway/private-key'
       Description: Checkout Platform — gateway/private-key (SecureString)
       KeyId: alias/aws/ssm
       Value: !Ref GatewayPrivateKey
@@ -377,7 +377,7 @@ Resources:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt SecureParameterFunction.Arn
-      Name: !Sub '/${Project}/${Environment}/gateway/integrity-secret'
+      Name: !Sub '/${Environment}/gateway/integrity-secret'
       Description: Checkout Platform — gateway/integrity-secret (SecureString)
       KeyId: alias/aws/ssm
       Value: !Ref GatewayIntegritySecret
@@ -386,7 +386,7 @@ Resources:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt SecureParameterFunction.Arn
-      Name: !Sub '/${Project}/${Environment}/gateway/events-secret'
+      Name: !Sub '/${Environment}/gateway/events-secret'
       Description: Checkout Platform — gateway/events-secret (SecureString)
       KeyId: alias/aws/ssm
       Value: !Ref GatewayEventsSecret
@@ -395,7 +395,7 @@ Resources:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt SecureParameterFunction.Arn
-      Name: !Sub '/${Project}/${Environment}/origin-secret'
+      Name: !Sub '/${Environment}/origin-secret'
       Description: Checkout Platform — origin-secret (SecureString)
       KeyId: alias/aws/ssm
       Value: !Ref OriginSecret
@@ -403,7 +403,7 @@ Resources:
   GatewayPublicKeyParameter:
     Type: AWS::SSM::Parameter
     Properties:
-      Name: !Sub '/${Project}/${Environment}/gateway/public-key'
+      Name: !Sub '/${Environment}/gateway/public-key'
       Description: Checkout Platform — gateway/public-key
       Type: String
       Value: !Ref GatewayPublicKey
@@ -416,7 +416,7 @@ Resources:
   GatewayBaseUrlParameter:
     Type: AWS::SSM::Parameter
     Properties:
-      Name: !Sub '/${Project}/${Environment}/gateway/base-url'
+      Name: !Sub '/${Environment}/gateway/base-url'
       Description: Checkout Platform — gateway/base-url
       Type: String
       Value: !Ref GatewayBaseUrl
@@ -434,7 +434,7 @@ Resources:
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
     Properties:
-      BucketName: !Sub '${Project}-${Environment}-spa-${AWS::AccountId}'
+      BucketName: !Sub '${Environment}-${Project}-spa-${AWS::AccountId}-frontend'
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -465,7 +465,7 @@ Resources:
             MaxAge: 3600
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-spa-${AWS::AccountId}'
+          Value: !Sub '${Environment}-${Project}-spa-${AWS::AccountId}-frontend'
         - Key: project
           Value: !Ref Project
         - Key: environment
@@ -498,7 +498,7 @@ Resources:
   ApiLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/ecs/${Project}-api'
+      LogGroupName: !Sub '/ecs/${Environment}-api'
       RetentionInDays: 30
       Tags:
         - Key: project
@@ -513,7 +513,7 @@ Resources:
   CaddyLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/${Project}/caddy'
+      LogGroupName: !Sub '/ecs/${Environment}-caddy'
       RetentionInDays: 30
       Tags:
         - Key: project
@@ -528,7 +528,7 @@ Resources:
   AlertsTopic:
     Type: AWS::SNS::Topic
     Properties:
-      TopicName: !Sub '${Project}-${Environment}-alerts'
+      TopicName: !Sub '${Environment}-${Project}-alerts'
       Tags:
         - Key: project
           Value: !Ref Project
@@ -551,7 +551,7 @@ Resources:
   Api5xxMetricFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
-      FilterName: !Sub '${Project}-${Environment}-api-5xx'
+      FilterName: !Sub '${Environment}-${Project}-api-5xx'
       LogGroupName: !Ref ApiLogGroup
       FilterPattern: '{ $.res.statusCode >= 500 }'
       MetricTransformations:
@@ -564,7 +564,7 @@ Resources:
   Api5xxAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub '${Project}-${Environment}-api-5xx-high'
+      AlarmName: !Sub '${Environment}-${Project}-api-5xx-high'
       AlarmDescription: Más de 10 respuestas 5xx en 5 minutos
       ComparisonOperator: GreaterThanThreshold
       EvaluationPeriods: 1
@@ -589,7 +589,7 @@ Resources:
   EcsCpuHighAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub '${Project}-${Environment}-ecs-cpu-high'
+      AlarmName: !Sub '${Environment}-${Project}-ecs-cpu-high'
       AlarmDescription: CPU del servicio ECS > 80% sostenido 15 minutos
       ComparisonOperator: GreaterThanThreshold
       EvaluationPeriods: 3
@@ -604,7 +604,7 @@ Resources:
         - Name: ClusterName
           Value: !Ref EcsCluster
         - Name: ServiceName
-          Value: !Sub '${Project}-${Environment}-api'
+          Value: !Sub '${Environment}-${Project}-api'
       Tags:
         - Key: project
           Value: !Ref Project
@@ -618,7 +618,7 @@ Resources:
   AsgInServiceLowAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub '${Project}-${Environment}-asg-instances-low'
+      AlarmName: !Sub '${Environment}-${Project}-asg-instances-low'
       AlarmDescription: Menos de 1 instancia sana en el Auto Scaling Group
       ComparisonOperator: LessThanThreshold
       EvaluationPeriods: 2
@@ -645,7 +645,7 @@ Resources:
   InstanceCpuHighAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub '${Project}-${Environment}-instance-cpu-high'
+      AlarmName: !Sub '${Environment}-${Project}-instance-cpu-high'
       AlarmDescription: CPU de la instancia t3.micro > 85% sostenido 15 minutos
       ComparisonOperator: GreaterThanThreshold
       EvaluationPeriods: 3
@@ -672,7 +672,7 @@ Resources:
   InstanceCpuCreditLowAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub '${Project}-${Environment}-instance-cpu-credit-low'
+      AlarmName: !Sub '${Environment}-${Project}-instance-cpu-credit-low'
       AlarmDescription: Créditos de CPU de la instancia t3 agotándose (< 100)
       ComparisonOperator: LessThanThreshold
       EvaluationPeriods: 2
@@ -699,7 +699,7 @@ Resources:
   Dashboard:
     Type: AWS::CloudWatch::Dashboard
     Properties:
-      DashboardName: !Sub '${Project}-${Environment}-overview'
+      DashboardName: !Sub '${Environment}-${Project}-overview'
       DashboardBody: !Sub |
         {
           "widgets": [
@@ -715,7 +715,7 @@ Resources:
                 "view": "timeSeries",
                 "metrics": [
                   ["CheckoutPlatform", "Api5xxErrors", { "stat": "Sum", "label": "Errores 5xx" }],
-                  ["AWS/ECS", "CPUUtilization", "ClusterName", "${EcsCluster}", "ServiceName", "${Project}-${Environment}-api", { "stat": "Average", "label": "CPU ECS" }]
+                  ["AWS/ECS", "CPUUtilization", "ClusterName", "${EcsCluster}", "ServiceName", "${Environment}-${Project}-api", { "stat": "Average", "label": "CPU ECS" }]
                 ],
                 "period": 300
               }
@@ -762,7 +762,7 @@ Resources:
       Domain: vpc
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-eip'
+          Value: !Sub '${Environment}-${Project}-eip'
         - Key: project
           Value: !Ref Project
         - Key: environment
@@ -775,7 +775,7 @@ Resources:
   InstanceRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub '${Project}-${Environment}-instance-role'
+      RoleName: !Sub '${Environment}-${Project}-instance-role'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -788,7 +788,7 @@ Resources:
         - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
         - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
       Policies:
-        - PolicyName: !Sub '${Project}-${Environment}-instance-inline'
+        - PolicyName: !Sub '${Environment}-${Project}-instance-inline'
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -802,11 +802,11 @@ Resources:
                   - '*'
                 Condition:
                   StringEquals:
-                    'ec2:ResourceTag/Name': !Sub '${Project}-${Environment}-eip'
+                    'ec2:ResourceTag/Name': !Sub '${Environment}-${Project}-eip'
               - Sid: ReadOriginSecret
                 Effect: Allow
                 Action: ssm:GetParameter
-                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/origin-secret'
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/origin-secret'
               - Sid: DecryptSsmParameter
                 Effect: Allow
                 Action: kms:Decrypt
@@ -828,14 +828,14 @@ Resources:
   InstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
-      InstanceProfileName: !Sub '${Project}-${Environment}-instance-profile'
+      InstanceProfileName: !Sub '${Environment}-${Project}-instance-profile'
       Roles:
         - !Ref InstanceRole
 
   LaunchTemplate:
     Type: AWS::EC2::LaunchTemplate
     Properties:
-      LaunchTemplateName: !Sub '${Project}-${Environment}-lt'
+      LaunchTemplateName: !Sub '${Environment}-${Project}-lt'
       LaunchTemplateData:
         ImageId: '{{resolve:ssm:/aws/service/ecs/optimized-ami/amazon-linux-2023/recommended/image_id}}'
         InstanceType: !Ref InstanceType
@@ -962,7 +962,7 @@ Resources:
           - ResourceType: instance
             Tags:
               - Key: Name
-                Value: !Sub '${Project}-${Environment}-backend'
+                Value: !Sub '${Environment}-${Project}-backend'
               - Key: project
                 Value: !Ref Project
               - Key: environment
@@ -991,7 +991,7 @@ Resources:
         MaxBatchSize: 1
         PauseTime: PT0S
     Properties:
-      AutoScalingGroupName: !Sub '${Project}-${Environment}-asg'
+      AutoScalingGroupName: !Sub '${Environment}-${Project}-asg'
       MinSize: '1'
       MaxSize: '1'
       DesiredCapacity: '1'
@@ -1004,7 +1004,7 @@ Resources:
         Version: !GetAtt LaunchTemplate.LatestVersionNumber
       Tags:
         - Key: Name
-          Value: !Sub '${Project}-${Environment}-backend'
+          Value: !Sub '${Environment}-${Project}-backend'
           PropagateAtLaunch: true
         - Key: project
           Value: !Ref Project
@@ -1027,7 +1027,7 @@ Resources:
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
       OriginAccessControlConfig:
-        Name: !Sub '${Project}-${Environment}-spa-oac'
+        Name: !Sub '${Environment}-${Project}-spa-oac'
         Description: OAC para el bucket privado de la SPA
         OriginAccessControlOriginType: s3
         SigningBehavior: always
@@ -1038,7 +1038,7 @@ Resources:
     Type: AWS::CloudFront::OriginRequestPolicy
     Properties:
       OriginRequestPolicyConfig:
-        Name: !Sub '${Project}-${Environment}-api-origin-request'
+        Name: !Sub '${Environment}-${Project}-api-origin-request'
         Comment: Cabeceras necesarias para la API; sin Host ni cookies
         HeadersConfig:
           HeaderBehavior: whitelist
@@ -1059,7 +1059,7 @@ Resources:
     Type: AWS::CloudFront::ResponseHeadersPolicy
     Properties:
       ResponseHeadersPolicyConfig:
-        Name: !Sub '${Project}-${Environment}-security-headers'
+        Name: !Sub '${Environment}-${Project}-security-headers'
         Comment: HSTS, CSP, nosniff, DENY frame, referrer, permisos, COOP y CORP
         SecurityHeadersConfig:
           ContentSecurityPolicy:
@@ -1099,7 +1099,7 @@ Resources:
       DistributionConfig:
         Enabled: true
         IPV6Enabled: true
-        Comment: !Sub '${Project}-${Environment} — SPA y API en el mismo origen'
+        Comment: !Sub '${Environment}-${Project} — SPA y API en el mismo origen'
         DefaultRootObject: index.html
         PriceClass: !Ref PriceClass
         HttpVersion: http2and3
@@ -1177,7 +1177,7 @@ Resources:
   EcrRepository:
     Type: AWS::ECR::Repository
     Properties:
-      RepositoryName: !Sub '${Project}-${Environment}-api'
+      RepositoryName: !Sub '${Environment}-${Project}-api'
       ImageTagMutability: IMMUTABLE
       ImageScanningConfiguration:
         ScanOnPush: true
@@ -1223,11 +1223,11 @@ Resources:
   # ───────────────────────────────────────────────────────────────────────────
   # ECS (modo host, contenedor endurecido) y tarea de migraciones.
   # ───────────────────────────────────────────────────────────────────────────
-  # Rol de ejecución: leer SOLO los parámetros /checkout/prod/*, descifrarlos y escribir logs.
+  # Rol de ejecución: leer SOLO los parámetros /prod/*, descifrarlos y escribir logs.
   EcsExecutionRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub '${Project}-${Environment}-ecs-execution-role'
+      RoleName: !Sub '${Environment}-${Project}-ecs-execution-role'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -1238,7 +1238,7 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
       Policies:
-        - PolicyName: !Sub '${Project}-${Environment}-ecs-execution-inline'
+        - PolicyName: !Sub '${Environment}-${Project}-ecs-execution-inline'
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -1246,11 +1246,11 @@ Resources:
                 Effect: Allow
                 Action: ssm:GetParameters
                 Resource:
-                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/database-url'
-                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/gateway/private-key'
-                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/gateway/integrity-secret'
-                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/gateway/events-secret'
-                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/origin-secret'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/private-key'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/integrity-secret'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/events-secret'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/origin-secret'
                   - !GetAtt GatewayPublicKeyParameter.Arn
                   - !GetAtt GatewayBaseUrlParameter.Arn
               - Sid: DecryptParameters
@@ -1262,7 +1262,7 @@ Resources:
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/${Project}-api:*'
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/${Environment}-api:*'
       Tags:
         - Key: project
           Value: !Ref Project
@@ -1277,7 +1277,7 @@ Resources:
   EcsTaskRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub '${Project}-${Environment}-ecs-task-role'
+      RoleName: !Sub '${Environment}-${Project}-ecs-task-role'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -1298,7 +1298,7 @@ Resources:
   EcsCluster:
     Type: AWS::ECS::Cluster
     Properties:
-      ClusterName: !Sub '${Project}-${Environment}-cluster'
+      ClusterName: !Sub '${Environment}-${Project}-cluster'
       # Container Insights desactivado por costo (métricas básicas de ECS son gratuitas).
       ClusterSettings:
         - Name: containerInsights
@@ -1316,7 +1316,7 @@ Resources:
   EcsCapacityProvider:
     Type: AWS::ECS::CapacityProvider
     Properties:
-      Name: !Sub '${Project}-${Environment}-cp'
+      Name: !Sub '${Environment}-${Project}-cp'
       AutoScalingGroupProvider:
         AutoScalingGroupArn: !Sub 'arn:aws:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${BackendAsg}'
         ManagedTerminationProtection: DISABLED
@@ -1349,7 +1349,7 @@ Resources:
   ApiTaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
-      Family: !Sub '${Project}-${Environment}-api'
+      Family: !Sub '${Environment}-${Project}-api'
       RequiresCompatibilities: [EC2]
       NetworkMode: host
       Cpu: '256'
@@ -1397,15 +1397,15 @@ Resources:
               Value: !Ref GatewayPublicKey
           Secrets:
             - Name: DATABASE_URL
-              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/database-url'
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
             - Name: ORIGIN_SECRET
-              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/origin-secret'
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/origin-secret'
             - Name: PAYMENT_GATEWAY_PRIVATE_KEY
-              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/gateway/private-key'
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/private-key'
             - Name: PAYMENT_GATEWAY_INTEGRITY_SECRET
-              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/gateway/integrity-secret'
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/integrity-secret'
             - Name: PAYMENT_GATEWAY_EVENTS_SECRET
-              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/gateway/events-secret'
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/events-secret'
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -1435,7 +1435,7 @@ Resources:
   MigrateTaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
-      Family: !Sub '${Project}-${Environment}-migrate'
+      Family: !Sub '${Environment}-${Project}-migrate'
       RequiresCompatibilities: [EC2]
       NetworkMode: host
       Cpu: '256'
@@ -1456,7 +1456,7 @@ Resources:
               Value: production
           Secrets:
             - Name: DATABASE_URL
-              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/${Environment}/database-url'
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -1477,7 +1477,7 @@ Resources:
     Type: AWS::ECS::Service
     DependsOn: EcsClusterCapacityProviders
     Properties:
-      ServiceName: !Sub '${Project}-${Environment}-api'
+      ServiceName: !Sub '${Environment}-${Project}-api'
       Cluster: !Ref EcsCluster
       TaskDefinition: !Ref ApiTaskDefinition
       DesiredCount: 1
@@ -1527,13 +1527,13 @@ Outputs:
     Value: !GetAtt EcrRepository.RepositoryUri
 
   EcsClusterName:
-    Value: !Sub '${Project}-${Environment}-cluster'
+    Value: !Sub '${Environment}-${Project}-cluster'
 
   EcsServiceName:
-    Value: !Sub '${Project}-${Environment}-api'
+    Value: !Sub '${Environment}-${Project}-api'
 
   MigrationTaskFamily:
-    Value: !Sub '${Project}-${Environment}-migrate'
+    Value: !Sub '${Environment}-${Project}-migrate'
 
   AlertsTopicArn:
     Value: !Ref AlertsTopic
