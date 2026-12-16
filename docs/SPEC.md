@@ -171,7 +171,7 @@ Usuario ──HTTPS──► CloudFront (dxxxx.cloudfront.net)
   en el puerto 80, valida `X-Origin-Verify` y hace `reverse_proxy` a `127.0.0.1:3000`.
 - **Mitigaciones obligatorias** del tramo sin TLS (ADR-004):
   1. Security Group: puerto 80 **solo** desde el prefijo administrado de CloudFront.
-  2. `X-Origin-Verify`: CloudFront inyecta el valor de `/checkout/prod/origin-secret`; lo validan
+  2. `X-Origin-Verify`: CloudFront inyecta el valor de `/prod/origin-secret`; lo validan
      Caddy **y** el guard de NestJS (`crypto.timingSafeEqual`).
   3. Superficie mínima: solo `/api/v1/*`; `/metrics` solo en loopback; `/docs` desactivado en prod
      salvo `ENABLE_DOCS=true`.
@@ -644,17 +644,17 @@ KMS administrada por AWS `alias/aws/ssm`).
 
 | Parámetro (ruta) | Tipo | Uso |
 |------------------|------|-----|
-| `/checkout/prod/database-url` | SecureString | `DATABASE_URL` (con `sslmode=require`) |
-| `/checkout/prod/gateway/private-key` | SecureString | Llave privada de la pasarela |
-| `/checkout/prod/gateway/integrity-secret` | SecureString | Firma de integridad SHA-256 |
-| `/checkout/prod/gateway/events-secret` | SecureString | Verificación HMAC de webhooks |
-| `/checkout/prod/origin-secret` | SecureString | Header `X-Origin-Verify` (32+ bytes aleatorios) |
-| `/checkout/prod/gateway/public-key` | String | Llave pública del ambiente (se entrega al navegador en `/gateway/config`) |
-| `/checkout/prod/gateway/base-url` | String | URL base `/v1` de la pasarela sandbox |
+| `/prod/database-url` | SecureString | `DATABASE_URL` (con `sslmode=require`) |
+| `/prod/gateway/private-key` | SecureString | Llave privada de la pasarela |
+| `/prod/gateway/integrity-secret` | SecureString | Firma de integridad SHA-256 |
+| `/prod/gateway/events-secret` | SecureString | Verificación HMAC de webhooks |
+| `/prod/origin-secret` | SecureString | Header `X-Origin-Verify` (32+ bytes aleatorios) |
+| `/prod/gateway/public-key` | String | Llave pública del ambiente (se entrega al navegador en `/gateway/config`) |
+| `/prod/gateway/base-url` | String | URL base `/v1` de la pasarela sandbox |
 
 - La definición de tarea de ECS referencia los parámetros con `secrets: [{ name, valueFrom: <ARN> }]`.
   El agente de ECS los lee al iniciar la tarea.
-- El rol de ejecución de la tarea tiene `ssm:GetParameters` solo sobre `/checkout/prod/*` y
+- El rol de ejecución de la tarea tiene `ssm:GetParameters` solo sobre `/prod/*` y
   `kms:Decrypt` sobre la clave de SSM.
 - Configuración tipada y validada con zod al arrancar (`backend/src/shared/config/configuration.ts`):
   si falta una variable o es inválida, el proceso no inicia. En `NODE_ENV=production` la
@@ -676,7 +676,7 @@ KMS administrada por AWS `alias/aws/ssm`).
 **Verificación de origen (sin ALB ni WAF, origen HTTP:80 según ADR-004)**
 - El Security Group de la instancia permite el puerto 80 solo desde el prefijo administrado
   `com.amazonaws.global.cloudfront.origin-facing`. Nadie más puede llegar al origen.
-- CloudFront añade el header `X-Origin-Verify` con el valor de `/checkout/prod/origin-secret`.
+- CloudFront añade el header `X-Origin-Verify` con el valor de `/prod/origin-secret`.
   Caddy lo comprueba antes de enviar la petición a NestJS (403 si falta o no coincide) y el guard
   de NestJS lo vuelve a validar con comparación en tiempo constante (`crypto.timingSafeEqual`).
 - Advertencia: el valor del header queda en la configuración de CloudFront, legible para quien
@@ -842,7 +842,7 @@ Snapshot actual en `README.md` §6 (fuente de verdad, se actualiza en cada ejecu
 | Edge | Distribución CloudFront con dos orígenes (S3 y EIP en **HTTP:80**), comportamientos `/api/*` (sin caché) y `/*`, OAC, response headers policy, origin request policy, header `X-Origin-Verify` | Dominio predeterminado `*.cloudfront.net` |
 | Frontend hosting | Bucket S3 privado con cifrado, versionado y política que solo permite CloudFront vía OAC | — |
 | Backend host | EIP, launch template con AMI ECS optimizada para Amazon Linux 2023 (por SSM), ASG `min=1 max=1` con **t3.micro**, user-data (asocia la EIP, instala y configura Caddy en :80 y el agente de CloudWatch) | Volumen raíz gp3 de 20 GiB. Rol de instancia con `ec2:AssociateAddress` solo sobre su EIP. Sin llave SSH |
-| ECS | Cluster, capacity provider, definición de tarea (`networkMode: host`, escucha en `127.0.0.1:3000`), servicio, tarea de migración | Rol de ejecución con acceso solo a `/checkout/prod/*` |
+| ECS | Cluster, capacity provider, definición de tarea (`networkMode: host`, escucha en `127.0.0.1:3000`), servicio, tarea de migración | Rol de ejecución con acceso solo a `/prod/*` |
 | ECR | Repositorio inmutable con escaneo al subir y política de retención | — |
 | Parámetros | Parámetros SecureString y String de 6.7 | Clave KMS administrada por AWS |
 | Observabilidad | Log groups, dashboard, alarmas, SNS | Namespace `CheckoutPlatform` |
@@ -875,12 +875,12 @@ Snapshot actual en `README.md` §6 (fuente de verdad, se actualiza en cada ejecu
 
 Los precios son aproximados. Confírmalos en la calculadora de AWS antes de desplegar.
 
-Para cerrar al terminar: `bash infra/cloudformation/scripts/delete-stack.sh checkout-platform-prod`
+Para cerrar al terminar: `bash infra/cloudformation/scripts/delete-stack.sh prod-checkout-platform`
 (o `cd-infra` con `confirm_destroy=DESTROY`) y liberar la EIP.
 
 ### 8.4 Base de datos
 
-Prisma Postgres (plan gratuito). La cadena de conexión se guarda en `/checkout/prod/database-url`
+Prisma Postgres (plan gratuito). La cadena de conexión se guarda en `/prod/database-url`
 (SecureString) con `sslmode=require`. El tráfico sale por internet, cifrado con TLS.
 
 ---

@@ -1,6 +1,6 @@
 variable "name_prefix" {
   type        = string
-  default     = "/checkout/prod"
+  default     = "/prod"
   description = "Prefijo de rutas en SSM Parameter Store"
 }
 

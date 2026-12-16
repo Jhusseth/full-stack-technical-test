@@ -22,7 +22,7 @@ elástica, aceptando que el tramo CloudFront → EC2 no viaja cifrado.
   1. **Security Group**: puerto 80 únicamente desde el prefijo administrado
      `com.amazonaws.global.cloudfront.origin-facing`. La IP elástica no responde a nadie más.
   2. **`X-Origin-Verify`**: CloudFront inyecta un header personalizado con el valor de
-     `/checkout/prod/origin-secret` (SecureString, 32+ bytes aleatorios). Caddy lo valida antes
+     `/prod/origin-secret` (SecureString, 32+ bytes aleatorios). Caddy lo valida antes
      de hacer proxy (responde 403 si falta o no coincide) y el guard de NestJS lo vuelve a
      validar con comparación en tiempo constante (`crypto.timingSafeEqual`).
   3. **Superficie mínima**: solo se publican las rutas `/api/v1/*`; `/metrics` solo responde en

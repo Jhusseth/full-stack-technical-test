@@ -24,7 +24,7 @@ concurrency:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  STACK_NAME: checkout-platform-prod
+  STACK_NAME: prod-checkout-platform
 
 jobs:
   cloudformation:
