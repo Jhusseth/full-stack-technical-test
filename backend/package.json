@@ -27,7 +27,7 @@
     "seed": "ts-node --compiler-options {\"module\":\"CommonJS\",\"target\":\"ES2022\",\"esModuleInterop\":true} prisma/seed.ts"
   },
   "dependencies": {
-    "@nestjs/common": "^11.0.6",
+    "@nestjs/common": "^12.6.3",
     "@nestjs/config": "^4.0.0",
     "@nestjs/core": "^11.0.6",
     "@nestjs/platform-express": "^11.0.6",
