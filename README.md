@@ -451,7 +451,7 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 | `ci-backend.yml` | push (excepto `master`) y PR `backend/**` | push: `pnpm install --frozen-lockfile` → Prisma generate → Jest cobertura · PR: además Prisma validate → ESLint → Prettier → `tsc` → Testcontainers → dependency-cruiser → `pnpm audit` → build → Docker + Trivy |
 | `ci-infra.yml` | PR `infra/cloudformation/**` | `cfn-lint` → `checkov` (framework `cloudformation`) → changeset de solo lectura (si hay rol OIDC) |
 | `codeql.yml` | PR (`master`, `develop`, `certification`) / push `master` / semanal | CodeQL `javascript-typescript` (SARIF como artefacto) |
-| `cd-backend.yml` | push `master` (`backend/**`) o manual | Build → push ECR (SHA inmutable) → **tarea ECS de migración** (`prisma migrate deploy`) → nueva definición de tarea → `update-service` + `wait services-stable` → smoke test readiness |
+| `cd-backend.yml` | push `master` (`backend/**`) o manual | Build → push ECR (SHA inmutable) → nueva definición de tarea → **migraciones y seed directo contra la BD** (`prisma migrate deploy` + `prisma db seed`) → `update-service` + `wait services-stable` → smoke test readiness |
 | `cd-frontend.yml` | push `master` (`frontend/**`) o manual | Build → `s3 sync` (assets `immutable`, `index.html` `no-cache`) → invalidación CloudFront → verificación de cabeceras |
 | `cd-infra.yml` | `workflow_dispatch` (entorno `prod` con aprobación) | `preview` (changeset sin ejecutar) / `deploy` (`aws cloudformation deploy`); `delete-stack` solo escribiendo `DESTROY` |
 | `ci-e2e.yml` | tras `cd-frontend` o manual | Playwright en 3 motores + perfiles móviles contra `prod`; reporte como artefacto |
@@ -463,10 +463,10 @@ CI, revisión, historial lineal y sin push directo; commits validados con commit
 (`commitlint.config.cjs`).
 
 **Variables de repositorio (no secretas):** `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REPOSITORY`,
-`ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `MIGRATION_FAMILY`, `SPA_BUCKET`,
+`ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `SPA_BUCKET`,
 `CLOUDFRONT_DISTRIBUTION_ID`, `APP_URL`.
 
-**Secrets de GitHub (solo para `cd-infra`, nunca se usan en código):** `DATABASE_URL`,
+**Secrets de GitHub (solo para `cd-infra`/`cd-backend` como variables de entorno, nunca en código):** `DATABASE_URL`,
 `GATEWAY_PRIVATE_KEY`, `GATEWAY_INTEGRITY_SECRET`, `GATEWAY_EVENTS_SECRET`, `ORIGIN_SECRET`.
 
 **Parámetros en AWS SSM Parameter Store** (`/prod/…`, los secretos como `SecureString`
@@ -517,7 +517,7 @@ aws cloudformation deploy \
 ```
 
 - Salidas: `CloudFrontUrl`, `ApiUrl`, `CloudFrontDistributionId`, `BackendEip`, `EcrRepositoryUrl`,
-  `EcsClusterName`, `EcsServiceName`, `MigrationTaskFamily`, etc.
+  `EcsClusterName`, `EcsServiceName`, etc.
 - Tras el primer despliegue, carga las variables de repositorio de GitHub y haz push a `master`
   para que `cd-backend` publique la primera imagen y `cd-frontend` publique la SPA.
 - **URLs de la prueba** (sustituir `<distribution>` por el ID de tu distribución de CloudFront):
