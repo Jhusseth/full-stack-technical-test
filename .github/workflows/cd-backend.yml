@@ -44,10 +44,26 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
 
+      - name: Comprobar si la imagen del commit ya existe en ECR
+        id: image-check
+        run: |
+          # El tag es el SHA del commit y los tags son inmutables: si se
+          # relanza el workflow del mismo commit, la imagen ya esta subida.
+          if aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="${GITHUB_SHA}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "La imagen ${GITHUB_SHA} ya existe en ECR; se omite build y push."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Configurar Docker Buildx
+        if: steps.image-check.outputs.exists != 'true'
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Build y push de la imagen (etiqueta inmutable = SHA)
+        if: steps.image-check.outputs.exists != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: backend
