@@ -15,14 +15,14 @@ export interface ApiRequestOptions {
 }
 
 export const NETWORK_PROBLEM: ProblemDetail = {
-  type: 'https://errors.checkout-platform.local/network-error',
+  type: 'about:blank',
   title: 'Sin conexión',
   status: 0,
   detail: 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.',
 };
 
 const UNEXPECTED_PROBLEM: ProblemDetail = {
-  type: 'https://errors.checkout-platform.local/unexpected',
+  type: 'about:blank',
   title: 'Error inesperado',
   status: 0,
   detail: 'Ocurrió un error inesperado. Intenta de nuevo.',
@@ -66,7 +66,7 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     let problem: ProblemDetail = {
-      type: 'https://errors.checkout-platform.local/http-error',
+      type: 'about:blank',
       title: 'No se pudo completar la solicitud',
       status: response.status,
       detail: 'El servidor respondió con un error. Intenta de nuevo.',

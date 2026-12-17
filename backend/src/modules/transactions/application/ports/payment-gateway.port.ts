@@ -1,5 +1,24 @@
 export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
 
+/**
+ * Error que lanza el adaptador cuando la pasarela rechaza la petición (HTTP 4xx, p. ej. 422 por
+ * un acceptance_token ya usado o una firma inválida). No es un fallo de disponibilidad: la
+ * pasarela respondió y hay que propagar el motivo real que reportó.
+ */
+export class NonRetryableGatewayError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    /** Tipo de error reportado por la pasarela (p. ej. INPUT_VALIDATION_ERROR). */
+    public readonly gatewayType: string | null = null,
+    /** Motivo legible reportado por la pasarela. */
+    public readonly reason: string | null = null,
+  ) {
+    super(message);
+    this.name = 'NonRetryableGatewayError';
+  }
+}
+
 /** Transacción tal como la reporta la pasarela al consultarla por su id. */
 export interface GatewayTransactionView {
   id: string;

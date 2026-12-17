@@ -9,7 +9,11 @@ import {
 } from '../../../customers/application/ports/customer.repository.port';
 import { calculateIntegritySignature } from '../../domain/payment-signature';
 import type { Transaction } from '../../domain/transaction';
-import { PAYMENT_GATEWAY, type PaymentGatewayPort } from '../ports/payment-gateway.port';
+import {
+  NonRetryableGatewayError,
+  PAYMENT_GATEWAY,
+  type PaymentGatewayPort,
+} from '../ports/payment-gateway.port';
 import {
   TRANSACTION_REPOSITORY,
   type TransactionRepositoryPort,
@@ -102,7 +106,19 @@ export class PayWithCardUseCase {
                 cardToken,
                 installments,
               }),
-              (): DomainError => ({ kind: 'GATEWAY_UNAVAILABLE' }),
+              (error): DomainError => {
+                // Un rechazo 4xx de la pasarela no es indisponibilidad: se propaga el motivo
+                // real que reportó la pasarela (p. ej. token de aceptación ya usado).
+                if (error instanceof NonRetryableGatewayError) {
+                  return {
+                    kind: 'GATEWAY_REJECTED',
+                    gatewayStatus: error.status,
+                    gatewayType: error.gatewayType,
+                    reason: error.reason ?? error.message,
+                  };
+                }
+                return { kind: 'GATEWAY_UNAVAILABLE' };
+              },
             )
               .mapErr((error): DomainError => {
                 this.metrics.incGatewayErrors();

@@ -92,7 +92,11 @@ export class TransactionsController {
   @ApiResponse({ status: 400, description: 'VALIDATION_FAILED (token de tarjeta inválido)' })
   @ApiResponse({ status: 404, description: 'TRANSACTION_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'ALREADY_PROCESSED / GATEWAY_TRANSACTION_MISMATCH' })
-  @ApiResponse({ status: 502, description: 'GATEWAY_UNAVAILABLE (la transacción queda PENDING)' })
+  @ApiResponse({
+    status: 502,
+    description:
+      'GATEWAY_UNAVAILABLE o GATEWAY_REJECTED (con el motivo real de la pasarela); la transacción queda PENDING',
+  })
   async pay(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: PayWithCardDto,
@@ -121,7 +125,11 @@ export class TransactionsController {
   @ApiResponse({ status: 400, description: 'VALIDATION_FAILED' })
   @ApiResponse({ status: 404, description: 'TRANSACTION_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'ALREADY_PROCESSED / GATEWAY_TRANSACTION_MISMATCH' })
-  @ApiResponse({ status: 502, description: 'GATEWAY_UNAVAILABLE (la transacción queda PENDING)' })
+  @ApiResponse({
+    status: 502,
+    description:
+      'GATEWAY_UNAVAILABLE o GATEWAY_REJECTED (con el motivo real de la pasarela); la transacción queda PENDING',
+  })
   async confirm(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: ConfirmPaymentDto,

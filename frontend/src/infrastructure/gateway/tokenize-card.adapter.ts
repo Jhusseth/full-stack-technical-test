@@ -27,10 +27,9 @@ function tokenizeError(
   title: string,
   status: number,
   detail: string,
-  type = 'tokenization-failed',
 ): ApiError {
   return new ApiError({
-    type: `https://errors.checkout-platform.local/${type}`,
+    type: 'about:blank',
     title,
     status,
     detail,
@@ -85,7 +84,6 @@ export class TokenizeCardAdapter implements TokenizeCardPort {
         'Pasarela no disponible',
         502,
         'No fue posible conectar con la pasarela de pagos. Intenta de nuevo.',
-        'gateway-unavailable',
       );
     } finally {
       clearTimeout(timer);
@@ -103,7 +101,6 @@ export class TokenizeCardAdapter implements TokenizeCardPort {
         'Pasarela no disponible',
         502,
         'La pasarela devolvió una respuesta inválida. Intenta de nuevo.',
-        'gateway-unavailable',
       );
     }
     const parsed = tokenSchema.safeParse(payload);
@@ -112,7 +109,6 @@ export class TokenizeCardAdapter implements TokenizeCardPort {
         'Pasarela no disponible',
         502,
         'La pasarela devolvió una respuesta inválida. Intenta de nuevo.',
-        'gateway-unavailable',
       );
     }
     return {
@@ -131,7 +127,6 @@ export class TokenizeCardAdapter implements TokenizeCardPort {
             'Configuración de pago no disponible',
             502,
             'No fue posible obtener la configuración de la pasarela. Intenta de nuevo.',
-            'gateway-unavailable',
           );
         }
         return parsed.data;
@@ -163,7 +158,6 @@ export class TokenizeCardAdapter implements TokenizeCardPort {
       'Pasarela no disponible',
       502,
       'No fue posible tokenizar la tarjeta. Intenta de nuevo.',
-      'gateway-unavailable',
     );
   }
 }

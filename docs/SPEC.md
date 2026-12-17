@@ -121,7 +121,7 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
 3. `POST /api/v1/transactions/{id}/pay` con `{ cardToken, installments }`:
    - El backend valida el formato del token y las cuotas (1–36, por defecto 1).
    - `GET /v1/transactions?reference=…` (llave privada) → reintento idempotente si ya existe.
-   - `GET /v1/merchants/{publicKey}` → `acceptance_token` (cacheado).
+   - `GET /v1/merchants/{publicKey}` → `acceptance_token` (de un solo uso: se pide uno nuevo por cobro).
    - `POST /v1/transactions` (llave privada) con `reference`, `amount_in_cents`, `currency`,
      firma de integridad `SHA-256(reference + amountInCents + currency + integritySecret)`,
      `payment_method: { type: CARD, token, installments }`, `customer_data` y `customer_email`.
@@ -416,6 +416,7 @@ type DomainError =
   | { kind: 'VALIDATION_FAILED'; fields: Record<string, string[]> }
   | { kind: 'CARD_DECLINED'; reason: string }
   | { kind: 'GATEWAY_UNAVAILABLE' }
+  | { kind: 'GATEWAY_REJECTED'; gatewayStatus: number; gatewayType: string | null; reason: string }
   | { kind: 'GATEWAY_TRANSACTION_MISMATCH'; gatewayTransactionId: string }
   | { kind: 'INVALID_WEBHOOK_SIGNATURE' }
   | { kind: 'INVALID_TRANSITION'; from: string; to: string };
@@ -512,6 +513,7 @@ backend **nunca** recibe PAN, CVC ni fecha de la tarjeta: si se intenta enviar
 | El cliente intenta enviar PAN/CVC al backend (`card{…}`) | 400 por whitelist estricto; nuestro backend nunca acepta datos de tarjeta |
 | Pagar/confirmar una transacción ya procesada | 409 `ALREADY_PROCESSED` sin volver a consultar/cobrar en la pasarela |
 | Pasarela caída / timeout al pagar o consultar | La transacción queda `PENDING`; 3 reintentos con backoff en el adaptador; 502 `GATEWAY_UNAVAILABLE` |
+| La pasarela rechaza la petición (4xx, p. ej. 422 `INPUT_VALIDATION_ERROR`) | La transacción queda `PENDING`; 502 `GATEWAY_REJECTED` con el motivo real de la pasarela en `detail` |
 | La pasarela reporta otra referencia/monto/moneda | 409 `GATEWAY_TRANSACTION_MISMATCH`; no se toca stock |
 | Tarjeta rechazada | `DECLINED` con el mensaje de la pasarela, sin cambios en stock ni entrega |
 | Aprobado pero sin stock en alguna línea entre pasos | Se revierte el descuento de las líneas anteriores → `void` en la pasarela → `VOIDED` (compensación) |
@@ -792,7 +794,7 @@ KMS administrada por AWS `alias/aws/ssm`).
   ROP.
 - Casos de uso con puertos simulados: stock insuficiente, idempotencia, pago con token de tarjeta
   (cuotas incluidas), confirmación verificada contra la pasarela, compensación, webhook.
-- Adaptador de pasarela: acceptance token cacheado, creación de transacción con token, polling,
+- Adaptador de pasarela: acceptance token nuevo por cobro, creación de transacción con token, polling,
   consulta GET con fallback de llave pública a privada, timeouts, 5xx, reintentos, respuestas no
   reintentables, extracción de marca/last4 de `payment_method.extra`, firma con vectores conocidos.
 - Guard de origen: sin header o con valor incorrecto → 403.
