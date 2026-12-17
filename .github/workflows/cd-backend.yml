@@ -82,7 +82,10 @@ jobs:
             .containerDefinitions |= map(.image = $IMAGE) |
             del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy, .deregisteredAt)
           ' taskdef.json)
-          ARN=$(echo "$NEW_DEF" | aws ecs register-task-definition --cli-input-json file:///dev/stdin --query 'taskDefinition.taskDefinitionArn' --output text)
+          # Escribir a un archivo regular: --cli-input-json file:///dev/stdin
+          # falla en la CLI (el pipe mide 0 bytes y lee JSON vacio).
+          printf '%s' "$NEW_DEF" > taskdef-new.json
+          ARN=$(aws ecs register-task-definition --cli-input-json file://taskdef-new.json --query 'taskDefinition.taskDefinitionArn' --output text)
           echo "arn=$ARN" >> "$GITHUB_OUTPUT"
 
       - name: Ejecutar tarea puntual de migraciones (prisma migrate deploy)
