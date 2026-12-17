@@ -463,7 +463,7 @@ CI, revisión, historial lineal y sin push directo; commits validados con commit
 (`commitlint.config.cjs`).
 
 **Variables de repositorio (no secretas):** `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REPOSITORY`,
-`ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `SPA_BUCKET`,
+`ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `GATEWAY_BASE_URL`, `GATEWAY_PUBLIC_KEY`, `SPA_BUCKET`,
 `CLOUDFRONT_DISTRIBUTION_ID`, `APP_URL`.
 
 **Secrets de GitHub (solo para `cd-infra`/`cd-backend` como variables de entorno, nunca en código):** `DATABASE_URL`,
@@ -481,6 +481,12 @@ cifrados con `alias/aws/ssm`; los lee el agente de ECS al iniciar la tarea):
 | `/prod/origin-secret` | SecureString | Header `X-Origin-Verify` (32+ bytes aleatorios) |
 | `/prod/gateway/public-key` | String | Llave pública del ambiente (tokenización de tarjetas) |
 | `/prod/gateway/base-url` | String | URL base `/v1` de la pasarela sandbox |
+
+`PAYMENT_GATEWAY_BASE_URL` y `PAYMENT_GATEWAY_PUBLIC_KEY` se resuelven **en el arranque de la
+tarea** (`Secrets.ValueFrom` → SSM), igual que los secretos: el stack siembra los dos parámetros
+String desde las vars de GitHub `GATEWAY_BASE_URL` / `GATEWAY_PUBLIC_KEY` en cada `cd-infra deploy`,
+y si luego se actualiza el valor en Parameter Store, el cambio aplica al siguiente despliegue o
+reinicio del servicio sin tocar el task definition.
 
 ---
 

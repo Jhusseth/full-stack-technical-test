@@ -13,7 +13,8 @@ cabeceras OWASP), ECR y ECS (cluster, tareas y servicio en modo host).
   (`prod-checkout-platform-...`) para encajar con los patrones `prod-*` que
   autoriza el rol OIDC (se gestiona fuera de este repositorio). Tras
   desplegar, actualiza las variables de GitHub (`SPA_BUCKET`, `ECR_REPOSITORY`,
-  `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `CLOUDFRONT_DISTRIBUTION_ID`)
+  `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `GATEWAY_BASE_URL`, `GATEWAY_PUBLIC_KEY`,
+  `CLOUDFRONT_DISTRIBUTION_ID`)
   a los nuevos nombres.
 - Los parámetros SSM viven en `/prod/...` (antes `/checkout-platform/prod/...`).
 - Los log groups son `/ecs/prod-api` y `/ecs/prod-caddy`, y el bucket SPA es

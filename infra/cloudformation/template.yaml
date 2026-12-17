@@ -975,6 +975,16 @@ Resources:
             CADDY
 
             caddy validate --config /etc/caddy/Caddyfile
+            # caddy validate corre como root y puede crear el access.log con
+            # dueno root; se borra para que el servicio (usuario caddy) lo
+            # recree con sus permisos.
+            rm -f /var/log/caddy/access.log
+            chown -R caddy:caddy /var/log/caddy
+            # Drop-in por si la unidad del paquete restringe la escritura en
+            # /var/log/caddy (ProtectSystem estricto sin ReadWritePaths).
+            mkdir -p /etc/systemd/system/caddy.service.d
+            printf '[Service]\nReadWritePaths=/var/log/caddy\n' > /etc/systemd/system/caddy.service.d/override.conf
+            systemctl daemon-reload
             systemctl enable --now caddy
             systemctl reload caddy || systemctl restart caddy
 
@@ -1417,11 +1427,14 @@ Resources:
               Value: '1'
             - Name: LOG_LEVEL
               Value: info
-            - Name: PAYMENT_GATEWAY_BASE_URL
-              Value: !Ref GatewayBaseUrl
-            - Name: PAYMENT_GATEWAY_PUBLIC_KEY
-              Value: !Ref GatewayPublicKey
+          # Base URL y llave publica se resuelven en el arranque desde SSM
+          # (parametros String): actualizarlos en Parameter Store aplica en el
+          # siguiente deploy/reinicio sin tocar el task definition.
           Secrets:
+            - Name: PAYMENT_GATEWAY_BASE_URL
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/base-url'
+            - Name: PAYMENT_GATEWAY_PUBLIC_KEY
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/public-key'
             - Name: DATABASE_URL
               ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
             - Name: ORIGIN_SECRET
