@@ -64,6 +64,11 @@ Parameters:
     Default: pub_test_placeholder
     Description: Llave pública de la pasarela de pagos
 
+  GatewayConnectOrigins:
+    Type: String
+    Default: 'https://sandbox.example.invalid'
+    Description: Origen(es) de la pasarela permitidos en connect-src (separados por espacio)
+
   DatabaseUrl:
     Type: String
     NoEcho: true
@@ -803,17 +808,20 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # AssociateAddress se autoriza contra la EIP Y la instancia: no se
+              # puede poner una condicion de tag que solo cumple la EIP.
               - Sid: AssociateOwnEip
                 Effect: Allow
                 Action:
                   - ec2:AssociateAddress
-                  - ec2:DescribeAddresses
                 Resource:
-                  - !Sub 'arn:aws:ec2:${AWS::Region}:*:elastic-ip/${BackendEip.AllocationId}'
-                  - '*'
-                Condition:
-                  StringEquals:
-                    'ec2:ResourceTag/Name': !Sub '${Environment}-${Project}-eip'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/${BackendEip.AllocationId}'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+              - Sid: DescribeAddresses
+                Effect: Allow
+                Action:
+                  - ec2:DescribeAddresses
+                Resource: '*'
               - Sid: ReadOriginSecret
                 Effect: Allow
                 Action: ssm:GetParameter
@@ -881,17 +889,50 @@ Resources:
             export AWS_REGION="${AWS::Region}"
             export AWS_DEFAULT_REGION="${AWS::Region}"
 
-            # 1) Asociar la IP elástica a esta instancia (la IP y el DNS no cambian al reemplazarla).
+            # 1) Registrar la instancia en el cluster ECS (CRITICO: va primero).
+            #    --no-block evita que systemctl se quede colgado esperando al
+            #    agente; se espera con reintentos y, si no queda activo, se
+            #    vuelca el journal para diagnostico.
+            mkdir -p /etc/ecs
+            echo "ECS_CLUSTER=${EcsCluster}" > /etc/ecs/ecs.config
+            systemctl enable ecs >/dev/null 2>&1 || true
+            if systemctl is-active --quiet ecs; then
+              systemctl restart --no-block ecs || true
+            else
+              systemctl start --no-block ecs || true
+            fi
+            for _ in $(seq 1 12); do
+              STATE=$(systemctl is-active ecs 2>/dev/null || true)
+              [ "$STATE" = "active" ] || [ "$STATE" = "activating" ] && break
+              systemctl start --no-block ecs || true
+              sleep 10
+            done
+            if ! systemctl is-active --quiet ecs; then
+              echo "AVISO: el agente ECS no quedo activo; revisar journalctl -u ecs"
+              journalctl -u ecs -n 30 --no-pager 2>/dev/null || true
+            fi
+
+            # 2) Asociar la IP elastica a esta instancia (la IP y el DNS no cambian al
+            #    reemplazarla). No critico: si falla, la instancia ya quedo en ECS.
             TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
             INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
-            aws ec2 associate-address --region "$AWS_REGION" --instance-id "$INSTANCE_ID" --allocation-id "${BackendEip.AllocationId}" --allow-reassociation
+            aws ec2 associate-address --region "$AWS_REGION" --instance-id "$INSTANCE_ID" --allocation-id "${BackendEip.AllocationId}" --allow-reassociation \
+              || echo "AVISO: no se pudo asociar la EIP; revisar permisos del InstanceRole"
 
-            # 2) Registrar la instancia en el cluster ECS.
-            echo "ECS_CLUSTER=${EcsCluster}" > /etc/ecs/ecs.config
-            systemctl enable --now ecs || true
-
-            # 3) Instalar Caddy y el agente de CloudWatch.
-            dnf install -y caddy amazon-cloudwatch-agent
+            # 3) Instalar Caddy y el agente de CloudWatch. Caddy NO esta en los
+            #    repos de AL2023: se instala del COPR oficial usando el chroot
+            #    epel-9 explicito (AL2023 no tiene chroot propio en COPR).
+            #    Reintentos por si la red del arranque aun no esta lista.
+            for attempt in 1 2 3; do
+              dnf install -y 'dnf-command(copr)' || true
+              dnf copr enable -y @caddy/caddy "epel-9-$(uname -m)" || true
+              if dnf install -y caddy amazon-cloudwatch-agent; then
+                break
+              fi
+              echo "AVISO: fallo dnf install (intento $attempt); reintentando en 15s"
+              sleep 15
+            done
+            command -v caddy >/dev/null || { echo "AVISO: caddy no quedo instalado"; exit 1; }
             mkdir -p /var/log/caddy
             chown -R caddy:caddy /var/log/caddy
             chmod 750 /var/log/caddy
@@ -939,6 +980,16 @@ Resources:
             CADDY
 
             caddy validate --config /etc/caddy/Caddyfile
+            # caddy validate corre como root y puede crear el access.log con
+            # dueno root; se borra para que el servicio (usuario caddy) lo
+            # recree con sus permisos.
+            rm -f /var/log/caddy/access.log
+            chown -R caddy:caddy /var/log/caddy
+            # Drop-in por si la unidad del paquete restringe la escritura en
+            # /var/log/caddy (ProtectSystem estricto sin ReadWritePaths).
+            mkdir -p /etc/systemd/system/caddy.service.d
+            printf '[Service]\nReadWritePaths=/var/log/caddy\n' > /etc/systemd/system/caddy.service.d/override.conf
+            systemctl daemon-reload
             systemctl enable --now caddy
             systemctl reload caddy || systemctl restart caddy
 
@@ -968,7 +1019,7 @@ Resources:
             }
             CW
 
-            systemctl enable --now amazon-cloudwatch-agent
+            systemctl enable --now amazon-cloudwatch-agent || true
             /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
               -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json || true
         TagSpecifications:
@@ -1076,7 +1127,9 @@ Resources:
         Comment: HSTS, CSP, nosniff, DENY frame, referrer, permisos, COOP y CORP
         SecurityHeadersConfig:
           ContentSecurityPolicy:
-            ContentSecurityPolicy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+            # connect-src incluye el origen de la pasarela (el navegador tokeniza
+            # la tarjeta directamente contra ella).
+            ContentSecurityPolicy: !Sub "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${GatewayConnectOrigins}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
             Override: true
           ContentTypeOptions:
             Override: true
@@ -1381,11 +1434,14 @@ Resources:
               Value: '1'
             - Name: LOG_LEVEL
               Value: info
-            - Name: PAYMENT_GATEWAY_BASE_URL
-              Value: !Ref GatewayBaseUrl
-            - Name: PAYMENT_GATEWAY_PUBLIC_KEY
-              Value: !Ref GatewayPublicKey
+          # Base URL y llave publica se resuelven en el arranque desde SSM
+          # (parametros String): actualizarlos en Parameter Store aplica en el
+          # siguiente deploy/reinicio sin tocar el task definition.
           Secrets:
+            - Name: PAYMENT_GATEWAY_BASE_URL
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/base-url'
+            - Name: PAYMENT_GATEWAY_PUBLIC_KEY
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/public-key'
             - Name: DATABASE_URL
               ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
             - Name: ORIGIN_SECRET
@@ -1411,48 +1467,6 @@ Resources:
             Timeout: 3
             Retries: 3
             StartPeriod: 20
-      Tags:
-        - Key: project
-          Value: !Ref Project
-        - Key: environment
-          Value: !Ref Environment
-        - Key: owner
-          Value: !Ref Owner
-        - Key: managed_by
-          Value: cloudformation
-
-  # Tarea puntual de migraciones: `prisma migrate deploy` antes de actualizar el servicio.
-  MigrateTaskDefinition:
-    Type: AWS::ECS::TaskDefinition
-    Properties:
-      Family: !Sub '${Environment}-${Project}-migrate'
-      RequiresCompatibilities: [EC2]
-      NetworkMode: host
-      Cpu: '256'
-      Memory: '512'
-      ExecutionRoleArn: !GetAtt EcsExecutionRole.Arn
-      TaskRoleArn: !GetAtt EcsTaskRole.Arn
-      ContainerDefinitions:
-        - Name: migrate
-          Image: !Sub '${EcrRepository.RepositoryUri}:${ImageTag}'
-          Essential: true
-          Command:
-            - node
-            - node_modules/prisma/build/index.js
-            - migrate
-            - deploy
-          Environment:
-            - Name: NODE_ENV
-              Value: production
-          Secrets:
-            - Name: DATABASE_URL
-              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
-          LogConfiguration:
-            LogDriver: awslogs
-            Options:
-              awslogs-group: !Ref ApiLogGroup
-              awslogs-region: !Ref 'AWS::Region'
-              awslogs-stream-prefix: migrate
       Tags:
         - Key: project
           Value: !Ref Project
@@ -1519,9 +1533,6 @@ Outputs:
 
   EcsServiceName:
     Value: !Sub '${Environment}-${Project}-api'
-
-  MigrationTaskFamily:
-    Value: !Sub '${Environment}-${Project}-migrate'
 
   AlertsTopicArn:
     Value: !Ref AlertsTopic
