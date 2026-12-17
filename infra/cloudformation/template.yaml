@@ -101,7 +101,7 @@ Mappings:
   # por región (se pueden sobrescribir con el parámetro CloudFrontPrefixListId).
   CloudFrontOriginPrefixList:
     us-east-1:
-      PrefixListId: pl-63a5400e
+      PrefixListId: pl-3b927c52
     us-east-2:
       PrefixListId: pl-63a5400a
     us-west-1:
