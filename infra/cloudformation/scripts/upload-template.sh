@@ -2,11 +2,19 @@
 # Asegura el bucket de deployments del entorno, sube la plantilla de
 # CloudFormation y devuelve (por stdout) la URL S3 para usar con --template-url.
 # Necesario porque el template supera los 51,200 bytes que admite el
-# templateBody inline de CreateChangeSet/Deploy.
-# Uso: upload-template.sh <stack-name> <template-file>
+# templateBody inline de CreateChangeSet.
+# Uso: upload-template.sh [--bucket] <stack-name> <template-file>
+#   sin flag : asegura el bucket, sube la plantilla e imprime su URL S3
+#   --bucket : solo asegura el bucket e imprime su nombre (--s3-bucket de deploy)
 set -euo pipefail
 
-STACK_NAME="${1:?Uso: $0 <stack-name> <template-file>}"
+MODE="url"
+if [ "${1:-}" = "--bucket" ]; then
+  MODE="bucket"
+  shift
+fi
+
+STACK_NAME="${1:?Uso: $0 [--bucket] <stack-name> <template-file>}"
 TEMPLATE_FILE="${2:?Falta la ruta del template}"
 REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-us-east-1}}"
 
@@ -44,6 +52,11 @@ else
     --public-access-block-configuration 'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true' >/dev/null
   aws s3api put-bucket-encryption --bucket "$BUCKET" --region "$REGION" \
     --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}' >/dev/null
+fi
+
+if [ "$MODE" = "bucket" ]; then
+  echo "$BUCKET"
+  exit 0
 fi
 
 # Clave fija por stack: cada cambio/actualizacion sobrescribe la ultima version.

@@ -101,13 +101,24 @@ Mappings:
   # por región (se pueden sobrescribir con el parámetro CloudFrontPrefixListId).
   CloudFrontOriginPrefixList:
     us-east-1:
-      PrefixListId: pl-63a5400e
+      PrefixListId: pl-3b927c52
     us-east-2:
       PrefixListId: pl-63a5400a
     us-west-1:
       PrefixListId: pl-63a5400c
     us-west-2:
       PrefixListId: pl-63a54006
+  # Sufijo DNS publico de EC2 por region (el hostname se forma con la IP
+  # publica separada por guiones: 54.1.2.3 -> ec2-54-1-2-3.<sufijo>).
+  PublicDnsZone:
+    us-east-1:
+      Suffix: compute-1.amazonaws.com
+    us-east-2:
+      Suffix: us-east-2.compute.amazonaws.com
+    us-west-1:
+      Suffix: us-west-1.compute.amazonaws.com
+    us-west-2:
+      Suffix: us-west-2.compute.amazonaws.com
 
 Conditions:
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
@@ -855,7 +866,9 @@ Resources:
         BlockDeviceMappings:
           - DeviceName: /dev/xvda
             Ebs:
-              VolumeSize: 20
+              # La AMI ECS-optimized de AL2023 usa un snapshot raiz de 30 GB;
+              # el volumen no puede ser menor que el snapshot.
+              VolumeSize: 30
               VolumeType: gp3
               Encrypted: true
               DeleteOnTermination: true
@@ -1108,11 +1121,18 @@ Resources:
           - Id: spa-s3
             DomainName: !GetAtt SpaBucket.RegionalDomainName
             OriginAccessControlId: !GetAtt SpaOriginAccessControl.Id
+            S3OriginConfig: {}
           # Origen 2: API en la IP elástica, HTTP puerto 80.
           # El SG del backend solo acepta tráfico desde el prefijo de CloudFront y Caddy/NestJS
           # exigen el header X-Origin-Verify que se inyecta aquí.
+          # DNS publico de la EC2: deriva de la EIP asociada (54.1.2.3 ->
+          # ec2-54-1-2-3.compute-1.amazonaws.com). CloudFront exige un nombre
+          # DNS como origen y no acepta IPs crudas.
           - Id: api-origin
-            DomainName: !Ref BackendEip
+            DomainName: !Sub
+              - 'ec2-${DashedIp}.${DnsSuffix}'
+              - DashedIp: !Join ['-', !Split ['.', !GetAtt BackendEip.PublicIp]]
+                DnsSuffix: !FindInMap [PublicDnsZone, !Ref 'AWS::Region', Suffix]
             CustomOriginConfig:
               HTTPPort: 80
               HTTPSPort: 443
@@ -1134,14 +1154,14 @@ Resources:
           ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
           Compress: true
         # /api/* → API sin caché y con todas las cabeceras necesarias.
-        # Managed-CachingDisabled: b689b0a8-53d0-40ab-baf2-68738e296649
+        # Managed-CachingDisabled: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
         CacheBehaviors:
           - PathPattern: '/api/*'
             TargetOriginId: api-origin
             ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE]
             CachedMethods: [GET, HEAD]
-            CachePolicyId: b689b0a8-53d0-40ab-baf2-68738e296649
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
             OriginRequestPolicyId: !Ref ApiOriginRequestPolicy
             ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
             Compress: true
@@ -1313,38 +1333,8 @@ Resources:
         - Key: managed_by
           Value: cloudformation
 
-  EcsCapacityProvider:
-    Type: AWS::ECS::CapacityProvider
-    Properties:
-      Name: !Sub '${Environment}-${Project}-cp'
-      AutoScalingGroupProvider:
-        AutoScalingGroupArn: !Sub 'arn:aws:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${BackendAsg}'
-        ManagedTerminationProtection: DISABLED
-        ManagedScaling:
-          Status: DISABLED
-          TargetCapacity: 100
-          MinimumScalingStepSize: 1
-          MaximumScalingStepSize: 1
-      Tags:
-        - Key: project
-          Value: !Ref Project
-        - Key: environment
-          Value: !Ref Environment
-        - Key: owner
-          Value: !Ref Owner
-        - Key: managed_by
-          Value: cloudformation
-
-  EcsClusterCapacityProviders:
-    Type: AWS::ECS::ClusterCapacityProviderAssociations
-    Properties:
-      Cluster: !Ref EcsCluster
-      CapacityProviders:
-        - !Ref EcsCapacityProvider
-      DefaultCapacityProviderStrategy:
-        - CapacityProvider: !Ref EcsCapacityProvider
-          Base: 1
-          Weight: 100
+  # Sin capacity provider: ECS no acepta ARNs de ASG con wildcard en el UUID
+  # y el managed scaling estaba deshabilitado; el servicio usa LaunchType EC2.
 
   ApiTaskDefinition:
     Type: AWS::ECS::TaskDefinition
@@ -1475,16 +1465,14 @@ Resources:
 
   EcsService:
     Type: AWS::ECS::Service
-    DependsOn: EcsClusterCapacityProviders
     Properties:
       ServiceName: !Sub '${Environment}-${Project}-api'
       Cluster: !Ref EcsCluster
       TaskDefinition: !Ref ApiTaskDefinition
-      DesiredCount: 1
-      CapacityProviderStrategy:
-        - CapacityProvider: !Ref EcsCapacityProvider
-          Base: 1
-          Weight: 100
+      # 0 en el primer deploy: el repo ECR aun no tiene imagen (ImageTag
+      # bootstrap). cd-backend escala a 1 al publicar la primera imagen con SHA.
+      DesiredCount: 0
+      LaunchType: EC2
       # Modo host: una sola tarea por instancia. Rolling con 0% mínimo para liberar el puerto 3000.
       DeploymentConfiguration:
         MaximumPercent: 100
@@ -1518,7 +1506,7 @@ Outputs:
 
   BackendEip:
     Description: IP elástica del origen (solo acepta tráfico desde CloudFront en el puerto 80)
-    Value: !Ref BackendEip
+    Value: !GetAtt BackendEip.PublicIp
 
   SpaBucketName:
     Value: !Ref SpaBucket

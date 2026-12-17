@@ -61,10 +61,13 @@ jobs:
       - name: CloudFormation deploy (solo con acción deploy)
         if: inputs.action == 'deploy' && inputs.confirm_destroy != 'DESTROY'
         run: |
-          TEMPLATE_URL=$(bash infra/cloudformation/scripts/upload-template.sh "$STACK_NAME" infra/cloudformation/template.yaml)
+          # deploy no acepta --template-url: usa --template-file y --s3-bucket
+          # (la CLI sube la plantilla sola cuando supera 51,200 bytes).
+          DEPLOY_BUCKET=$(bash infra/cloudformation/scripts/upload-template.sh --bucket "$STACK_NAME" infra/cloudformation/template.yaml)
           aws cloudformation deploy \
             --stack-name "$STACK_NAME" \
-            --template-url "$TEMPLATE_URL" \
+            --template-file infra/cloudformation/template.yaml \
+            --s3-bucket "$DEPLOY_BUCKET" \
             --capabilities CAPABILITY_NAMED_IAM \
             --no-fail-on-empty-changeset \
             --parameter-overrides \
