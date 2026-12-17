@@ -69,7 +69,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       problem = this.fromHttpException(exception, instance);
     } else if (isBodyParserError(exception)) {
       problem = {
-        type: 'https://errors.checkout-platform.local/http-payload',
+        type: 'about:blank',
         title: titleFor(exception.status),
         status: exception.status,
         detail:
@@ -82,7 +82,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       const error = exception instanceof Error ? exception : new Error(String(exception));
       this.logger.error({ message: error.message, stack: error.stack, path: instance });
       problem = {
-        type: 'https://errors.checkout-platform.local/internal-error',
+        type: 'about:blank',
         title: titleFor(500),
         status: HttpStatus.INTERNAL_SERVER_ERROR,
         detail: 'Ocurrió un error inesperado. Intenta de nuevo más tarde.',
@@ -112,7 +112,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     }
 
     return {
-      type: `https://errors.checkout-platform.local/http-${status}`,
+      type: 'about:blank',
       title: titleFor(status),
       status,
       detail,

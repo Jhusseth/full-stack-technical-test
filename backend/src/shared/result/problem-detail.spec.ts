@@ -18,6 +18,12 @@ const ALL_ERRORS: DomainError[] = [
   { kind: 'VALIDATION_FAILED', fields: { email: ['inválido'] } },
   { kind: 'CARD_DECLINED', reason: 'Fondos insuficientes' },
   { kind: 'GATEWAY_UNAVAILABLE' },
+  {
+    kind: 'GATEWAY_REJECTED',
+    gatewayStatus: 422,
+    gatewayType: 'INPUT_VALIDATION_ERROR',
+    reason: 'acceptance_token: El token de aceptación ya fue usado',
+  },
   { kind: 'GATEWAY_TRANSACTION_MISMATCH', gatewayTransactionId: 'gw-1' },
   { kind: 'INVALID_WEBHOOK_SIGNATURE' },
   { kind: 'INVALID_TRANSITION', from: 'APPROVED', to: 'PENDING' },
@@ -29,7 +35,7 @@ describe('domainErrorToProblem', () => {
     expect(problem.status).toBeGreaterThanOrEqual(400);
     expect(problem.title).toBeTruthy();
     expect(problem.detail).toBeTruthy();
-    expect(problem.type).toContain('https://errors.checkout-platform.local/');
+    expect(problem.type).toBe('about:blank');
     expect(problem.instance).toBe('/api/v1/test');
   });
 
@@ -37,6 +43,25 @@ describe('domainErrorToProblem', () => {
     const problem = domainErrorToProblem({ kind: 'GATEWAY_UNAVAILABLE' });
     expect(problem.instance).toBeUndefined();
     expect(problem.status).toBe(502);
+  });
+
+  it('propaga el motivo real cuando la pasarela rechaza la solicitud', () => {
+    const problem = domainErrorToProblem(
+      {
+        kind: 'GATEWAY_REJECTED',
+        gatewayStatus: 422,
+        gatewayType: 'INPUT_VALIDATION_ERROR',
+        reason: 'acceptance_token: El token de aceptación ya fue usado',
+      },
+      '/api/v1/transactions/t1/pay',
+    );
+    expect(problem).toMatchObject({
+      type: 'about:blank',
+      title: 'La pasarela rechazó la solicitud',
+      status: 502,
+      detail:
+        'La pasarela respondió HTTP 422 (INPUT_VALIDATION_ERROR): acceptance_token: El token de aceptación ya fue usado',
+    });
   });
 
   it('incluye errores por campo en OUT_OF_STOCK y VALIDATION_FAILED', () => {

@@ -156,7 +156,7 @@ export const payTransactionThunk =
     if (!checkout.transactionId) {
       dispatch(
         paymentFailed({
-          type: 'https://errors.checkout-platform.local/missing-payment-data',
+          type: 'about:blank',
           title: 'Faltan datos de pago',
           status: 0,
           detail: 'No hay una transacción pendiente. Vuelve a intentarlo.',

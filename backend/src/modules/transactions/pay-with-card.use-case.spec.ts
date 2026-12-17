@@ -2,10 +2,11 @@ import { aCustomer, aTransaction } from '../../../test/factories';
 import { loadConfig } from '../../shared/config/configuration';
 import { MetricsService } from '../../shared/metrics/metrics.service';
 import type { CustomerRepositoryPort } from '../customers/application/ports/customer.repository.port';
-import type {
-  ChargeCardTokenCommand,
-  GatewayTransactionView,
-  PaymentGatewayPort,
+import {
+  NonRetryableGatewayError,
+  type ChargeCardTokenCommand,
+  type GatewayTransactionView,
+  type PaymentGatewayPort,
 } from './application/ports/payment-gateway.port';
 import type { TransactionRepositoryPort } from './application/ports/transaction.repository.port';
 import { ApplyGatewayResultService } from './application/services/apply-gateway-result.service';
@@ -227,6 +228,30 @@ describe('PayWithCardUseCase (token de tarjeta)', () => {
       cardLast4: '4242',
     });
     expect(spy).toHaveBeenCalledWith('APPROVED');
+  });
+
+  it('rechazo 4xx de la pasarela → GATEWAY_REJECTED con el motivo real y la transacción queda PENDING', async () => {
+    const { useCase, transactions, metrics } = setup({
+      chargeWithToken: async () => {
+        // El adaptador lanza NonRetryableGatewayError con el detalle de la pasarela.
+        throw new NonRetryableGatewayError(
+          'Pasarela rechazó la petición (HTTP 422 INPUT_VALIDATION_ERROR): acceptance_token: El token de aceptación ya fue usado',
+          422,
+          'INPUT_VALIDATION_ERROR',
+          'acceptance_token: El token de aceptación ya fue usado',
+        );
+      },
+    });
+    const spy = jest.spyOn(metrics, 'incGatewayErrors');
+    const result = await useCase.execute({ transactionId: TRANSACTION_ID, cardToken: VALID_TOKEN });
+    expect(result.isErr() && result.error).toEqual({
+      kind: 'GATEWAY_REJECTED',
+      gatewayStatus: 422,
+      gatewayType: 'INPUT_VALIDATION_ERROR',
+      reason: 'acceptance_token: El token de aceptación ya fue usado',
+    });
+    expect(transactions.updateStatus).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalled();
   });
 
   it('pasarela caída → GATEWAY_UNAVAILABLE y la transacción queda PENDING', async () => {

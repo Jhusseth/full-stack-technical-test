@@ -68,7 +68,7 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
    - El backend valida el formato del token y las cuotas (1–36, por defecto 1) y **nunca ve la
      tarjeta**.
    - `GET /v1/transactions?reference=…` (llave privada) → reintento idempotente si ya existe.
-   - `GET /v1/merchants/{publicKey}` → `acceptance_token` (cacheado).
+   - `GET /v1/merchants/{publicKey}` → `acceptance_token` (de un solo uso: se pide uno nuevo en cada cobro).
    - `POST /v1/transactions` (llave privada) con `reference`, `amount_in_cents`, `currency`,
      firma de integridad `SHA-256(reference + amountInCents + currency + integritySecret)`,
      `payment_method: { type: CARD, token, installments }` (las cuotas elegidas en el paso ③),
@@ -349,6 +349,7 @@ global la rechaza con 400 `Solicitud inválida` (whitelist estricto).
 | El cliente intenta enviar PAN/CVC al backend (`card{…}`) | 400 por whitelist estricto; nuestro backend nunca acepta datos de tarjeta |
 | Confirmar/pagar una transacción ya procesada | 409 `ALREADY_PROCESSED` sin volver a consultar/cobrar en la pasarela |
 | Pasarela caída / timeout al pagar o consultar | La transacción queda `PENDING`; 3 reintentos con backoff en el adaptador; 502 `GATEWAY_UNAVAILABLE` |
+| La pasarela rechaza la petición (4xx, p. ej. 422 `INPUT_VALIDATION_ERROR`) | La transacción queda `PENDING`; 502 `GATEWAY_REJECTED` con el motivo real de la pasarela en `detail` |
 | La pasarela reporta otra referencia/monto/moneda | 409 `GATEWAY_TRANSACTION_MISMATCH`; no se toca stock |
 | Tarjeta rechazada | `DECLINED` con el mensaje de la pasarela, sin cambios en stock ni entrega |
 | Aprobado pero sin stock en alguna línea entre pasos | Se revierte el descuento de las líneas anteriores → `void` en pasarela → `VOIDED` (compensación) |
@@ -428,7 +429,7 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 - **Backend:** dominio puro (cargos, máquina de estados, validaciones, firma de integridad),
   casos de uso ROP (stock, idempotencia, **pago con token de tarjeta**, confirmación verificada
   contra la pasarela, compensación, webhook), guard de origen,
-  configuración zod, filtro global RFC 9457, adaptador de pasarela (acceptance token cacheado,
+  configuración zod, filtro global RFC 9457, adaptador de pasarela (acceptance token nuevo por cobro,
   tokenización, creación de transacción, polling, consulta GET con fallback de llave pública a
   privada, reintentos, non-retryable, extracción de marca/last4 de `payment_method.extra`),
   repositorios Prisma (incluido descuento condicional) y **pruebas HTTP de integración** con
@@ -594,7 +595,7 @@ contrato de la pasarela:
   dígitos y recibe `{ id, brand, last_four }`. El backend no implementa esta llamada.
 - `GET /transactions?reference=…` (llave privada) → **reintento idempotente**: si ya existe una
   transacción con nuestra referencia se reconcilia esa en vez de volver a cobrar.
-- `GET /merchants/{public_key}` → `acceptance_token` (cacheado en memoria).
+- `GET /merchants/{public_key}` → `acceptance_token` (nuevo en cada cobro: el token es de un solo uso).
 - `POST /transactions` (llave privada) con la firma de integridad como string y
   `payment_method: { type: CARD, token, installments }` (cuotas elegidas, 1–36, por defecto 1)
   → transacción.
