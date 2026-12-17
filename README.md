@@ -59,7 +59,7 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
 **Secuencia al pulsar "Pagar":**
 
 1. `POST /api/v1/transactions` con las líneas del carrito → transacción `PENDING` + referencia
-   (`CHK-AAAAMMDD-NNNNNN`) + totales recalculados en el servidor.
+   (`CHK-AAAAMMDD-NNNNNN-XXXXXX`, con sufijo aleatorio para no colisionar entre entornos que comparten la pasarela) + totales recalculados en el servidor.
 2. **Tokenización en el navegador:** el frontend obtiene la configuración pública
    (`GET /api/v1/gateway/config` → `{ tokenizeUrl, publicKey }`) y llama directamente a
    `POST {tokenizeUrl}` con la llave pública y los datos de la tarjeta → `{ id: "tok_…",
