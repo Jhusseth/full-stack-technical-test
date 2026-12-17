@@ -48,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       # Stack fantasma efímero por commit: valida la plantilla sin tocar el
       # stack real desplegado. El prefijo "prod-" mantiene el bucket
       # prod-deployments-<account> que usa upload-template.sh.
@@ -64,8 +65,13 @@ jobs:
 
       - name: Crear changeset de solo lectura y mostrar cambios
         run: |
+          # Environment único por commit: todos los nombres de recursos derivan
+          # de ${Environment}, así se evita el ResourceExistenceCheck contra prod.
+          PREVIEW_ENV="ci-${COMMIT_SHA:0:8}"
+          echo "Usando Environment=${PREVIEW_ENV} para nombres únicos (evita colisión con prod)"
           bash infra/cloudformation/scripts/changeset-preview.sh \
-            "$STACK_NAME" infra/cloudformation/template.yaml
+            "$STACK_NAME" infra/cloudformation/template.yaml \
+            "Environment=${PREVIEW_ENV}"
 
       - name: Limpiar stack fantasma del preview
         if: always()
