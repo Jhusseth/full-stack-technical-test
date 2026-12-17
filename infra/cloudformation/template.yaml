@@ -866,7 +866,9 @@ Resources:
         BlockDeviceMappings:
           - DeviceName: /dev/xvda
             Ebs:
-              VolumeSize: 20
+              # La AMI ECS-optimized de AL2023 usa un snapshot raiz de 30 GB;
+              # el volumen no puede ser menor que el snapshot.
+              VolumeSize: 30
               VolumeType: gp3
               Encrypted: true
               DeleteOnTermination: true
