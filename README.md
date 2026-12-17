@@ -15,6 +15,8 @@ Railway Oriented Programming) e **infraestructura CloudFormation** en AWS (Cloud
 > Nomenclatura: el repositorio y el código no usan el nombre de la pasarela; se usan términos
 > como `PaymentGateway` / `payment-gateway`.
 
+**App desplegada (AWS):** https://d2eas2vsf1616z.cloudfront.net/ · **API:** https://d2eas2vsf1616z.cloudfront.net/api/v1
+
 ---
 
 ## 1. Descripción, alcance y decisiones
@@ -120,7 +122,7 @@ autoalojadas con `@fontsource`, estilo minimalista, sin emojis como iconos, foco
 
 ```mermaid
 flowchart LR
-  U[Usuario] -->|HTTPS TLS 1.2+| CF["CloudFront (dxxxx.cloudfront.net)<br/>Response Headers Policy OWASP"]
+  U[Usuario] -->|HTTPS TLS 1.2+| CF["CloudFront (d2eas2vsf1616z.cloudfront.net)<br/>Response Headers Policy OWASP"]
   CF -->|"/* (OAC, caché)"| S3["S3 privado<br/>SPA React"]
   CF -->|"/api/* (http-only:80)<br/>X-Origin-Verify"| EIP["IP elástica"]
   EIP --> EC2
@@ -526,10 +528,10 @@ aws cloudformation deploy \
   `EcsClusterName`, `EcsServiceName`, etc.
 - Tras el primer despliegue, carga las variables de repositorio de GitHub y haz push a `master`
   para que `cd-backend` publique la primera imagen y `cd-frontend` publique la SPA.
-- **URLs de la prueba** (sustituir `<distribution>` por el ID de tu distribución de CloudFront):
-  - SPA: `https://<distribution>.cloudfront.net/`
-  - API: `https://<distribution>.cloudfront.net/api/v1`
-  - Swagger UI (si `ENABLE_DOCS=true`): `https://<distribution>.cloudfront.net/docs`
+- **URLs de la prueba** (app desplegada en AWS):
+  - SPA: `https://d2eas2vsf1616z.cloudfront.net/`
+  - API: `https://d2eas2vsf1616z.cloudfront.net/api/v1`
+  - Swagger UI (si `ENABLE_DOCS=true`): `https://d2eas2vsf1616z.cloudfront.net/docs`
   - Mozilla Observatory: _pendiente de ejecutar sobre la URL desplegada_ (objetivo A/A+).
 - **Cierre:** `bash infra/cloudformation/scripts/delete-stack.sh prod-checkout-platform` (o
   `cd-infra` con `confirm_destroy=DESTROY`).
@@ -616,7 +618,7 @@ esos 5 valores en `.env` (o en los parámetros SSM/CloudFormation en prod):
 | `PAYMENT_GATEWAY_EVENTS_SECRET` | Secreto de eventos (`test_events_…` / `prod_events_…`) |
 
 En la pasarela configura el webhook hacia
-`https://<distribution>.cloudfront.net/api/v1/webhooks/payment-gateway` para los eventos de
+`https://d2eas2vsf1616z.cloudfront.net/api/v1/webhooks/payment-gateway` para los eventos de
 transacción. No hay pasarela simulada: Docker Compose exige estas 5 variables en `.env`.
 
 **Logs y métricas:** `payments_total{status}`, `payment_gateway_duration_seconds`,

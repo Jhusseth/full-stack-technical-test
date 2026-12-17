@@ -914,7 +914,7 @@
           "tokenizeUrl": {
             "type": "string",
             "format": "uri",
-            "example": "https://sandbox.wompi.co/v1/tokens/cards"
+            "example": "https://sandbox.example.invalid/v1/tokens/cards"
           },
           "publicKey": {
             "type": "string",
