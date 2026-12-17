@@ -907,7 +907,7 @@ Prisma Postgres (plan gratuito). La cadena de conexión se guarda en `/prod/data
 - Permisos mínimos por job (`contents: read` por defecto; `id-token: write` donde se despliega).
 - **Un solo entorno de GitHub: `prod`**, con aprobación manual para `cd-infra`.
 - **Variables de repositorio (no secretas):** `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REPOSITORY`,
-  `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `SPA_BUCKET`,
+  `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `GATEWAY_BASE_URL`, `GATEWAY_PUBLIC_KEY`, `SPA_BUCKET`,
   `CLOUDFRONT_DISTRIBUTION_ID`, `APP_URL`.
 - **GitHub Secrets (solo para `cd-infra`/`cd-backend` como variables de entorno, nunca en código):** `DATABASE_URL`,
   `GATEWAY_PRIVATE_KEY`, `GATEWAY_INTEGRITY_SECRET`, `GATEWAY_EVENTS_SECRET`, `ORIGIN_SECRET`.

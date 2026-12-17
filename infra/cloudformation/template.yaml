@@ -1427,11 +1427,14 @@ Resources:
               Value: '1'
             - Name: LOG_LEVEL
               Value: info
-            - Name: PAYMENT_GATEWAY_BASE_URL
-              Value: !Ref GatewayBaseUrl
-            - Name: PAYMENT_GATEWAY_PUBLIC_KEY
-              Value: !Ref GatewayPublicKey
+          # Base URL y llave publica se resuelven en el arranque desde SSM
+          # (parametros String): actualizarlos en Parameter Store aplica en el
+          # siguiente deploy/reinicio sin tocar el task definition.
           Secrets:
+            - Name: PAYMENT_GATEWAY_BASE_URL
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/base-url'
+            - Name: PAYMENT_GATEWAY_PUBLIC_KEY
+              ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/gateway/public-key'
             - Name: DATABASE_URL
               ValueFrom: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Environment}/database-url'
             - Name: ORIGIN_SECRET
