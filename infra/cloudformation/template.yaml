@@ -884,13 +884,28 @@ Resources:
             export AWS_REGION="${AWS::Region}"
             export AWS_DEFAULT_REGION="${AWS::Region}"
 
-            # 1) Registrar la instancia en el cluster ECS (CRITICO: va primero y se
-            #    reinicia el agente para que lea el ecs.config recien escrito; asi el
-            #    registro no depende de que los pasos siguientes funcionen).
+            # 1) Registrar la instancia en el cluster ECS (CRITICO: va primero).
+            #    --no-block evita que systemctl se quede colgado esperando al
+            #    agente; se espera con reintentos y, si no queda activo, se
+            #    vuelca el journal para diagnostico.
             mkdir -p /etc/ecs
             echo "ECS_CLUSTER=${EcsCluster}" > /etc/ecs/ecs.config
-            systemctl enable ecs || true
-            systemctl restart ecs || systemctl start ecs || true
+            systemctl enable ecs >/dev/null 2>&1 || true
+            if systemctl is-active --quiet ecs; then
+              systemctl restart --no-block ecs || true
+            else
+              systemctl start --no-block ecs || true
+            fi
+            for _ in $(seq 1 12); do
+              STATE=$(systemctl is-active ecs 2>/dev/null || true)
+              [ "$STATE" = "active" ] || [ "$STATE" = "activating" ] && break
+              systemctl start --no-block ecs || true
+              sleep 10
+            done
+            if ! systemctl is-active --quiet ecs; then
+              echo "AVISO: el agente ECS no quedo activo; revisar journalctl -u ecs"
+              journalctl -u ecs -n 30 --no-pager 2>/dev/null || true
+            fi
 
             # 2) Asociar la IP elastica a esta instancia (la IP y el DNS no cambian al
             #    reemplazarla). No critico: si falla, la instancia ya quedo en ECS.
