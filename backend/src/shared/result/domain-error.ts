@@ -13,6 +13,12 @@ export type DomainError =
   | { kind: 'VALIDATION_FAILED'; fields: Record<string, string[]> }
   | { kind: 'CARD_DECLINED'; reason: string }
   | { kind: 'GATEWAY_UNAVAILABLE' }
+  | {
+      kind: 'GATEWAY_REJECTED';
+      gatewayStatus: number;
+      gatewayType: string | null;
+      reason: string;
+    }
   | { kind: 'GATEWAY_TRANSACTION_MISMATCH'; gatewayTransactionId: string }
   | { kind: 'INVALID_WEBHOOK_SIGNATURE' }
   | { kind: 'INVALID_TRANSITION'; from: string; to: string };

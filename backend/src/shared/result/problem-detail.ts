@@ -9,8 +9,6 @@ export interface ProblemDetail {
   errors?: Record<string, string[]>;
 }
 
-const ERROR_BASE = 'https://errors.checkout-platform.local';
-
 /**
  * Traduce un DomainError a ProblemDetail (RFC 9457).
  * El `never` garantiza en compilación que todas las variantes están cubiertas.
@@ -20,7 +18,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
   switch (error.kind) {
     case 'PRODUCT_NOT_FOUND':
       return {
-        type: `${ERROR_BASE}/product-not-found`,
+        type: 'about:blank',
         title: 'Producto no encontrado',
         status: 404,
         detail: `No existe el producto ${error.productId}.`,
@@ -28,7 +26,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'OUT_OF_STOCK':
       return {
-        type: `${ERROR_BASE}/out-of-stock`,
+        type: 'about:blank',
         title: 'Stock insuficiente',
         status: 409,
         detail: `Solicitaste ${error.requested} unidades y solo hay ${error.available}.`,
@@ -37,7 +35,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'TRANSACTION_NOT_FOUND':
       return {
-        type: `${ERROR_BASE}/transaction-not-found`,
+        type: 'about:blank',
         title: 'Transacción no encontrada',
         status: 404,
         detail: `No existe la transacción ${error.transactionId}.`,
@@ -45,7 +43,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'CUSTOMER_NOT_FOUND':
       return {
-        type: `${ERROR_BASE}/customer-not-found`,
+        type: 'about:blank',
         title: 'Cliente no encontrado',
         status: 404,
         detail: `No existe el cliente ${error.customerId}.`,
@@ -53,7 +51,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'ALREADY_PROCESSED':
       return {
-        type: `${ERROR_BASE}/already-processed`,
+        type: 'about:blank',
         title: 'Transacción ya procesada',
         status: 409,
         detail: `La transacción ${error.transactionId} ya fue procesada.`,
@@ -61,7 +59,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'IDEMPOTENCY_KEY_REUSED':
       return {
-        type: `${ERROR_BASE}/idempotency-key-reused`,
+        type: 'about:blank',
         title: 'Idempotency-Key reutilizada',
         status: 409,
         detail: `La Idempotency-Key ${error.key} ya se usó con un cuerpo distinto.`,
@@ -69,7 +67,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'INVALID_IDEMPOTENCY_KEY':
       return {
-        type: `${ERROR_BASE}/invalid-idempotency-key`,
+        type: 'about:blank',
         title: 'Idempotency-Key inválida',
         status: 400,
         detail: 'La cabecera Idempotency-Key es obligatoria y debe tener entre 8 y 64 caracteres.',
@@ -77,7 +75,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'VALIDATION_FAILED':
       return {
-        type: `${ERROR_BASE}/validation-failed`,
+        type: 'about:blank',
         title: 'Datos inválidos',
         status: 400,
         detail: 'Uno o más campos no son válidos.',
@@ -86,7 +84,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'CARD_DECLINED':
       return {
-        type: `${ERROR_BASE}/card-declined`,
+        type: 'about:blank',
         title: 'Pago rechazado',
         status: 402,
         detail: error.reason,
@@ -94,15 +92,25 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'GATEWAY_UNAVAILABLE':
       return {
-        type: `${ERROR_BASE}/gateway-unavailable`,
+        type: 'about:blank',
         title: 'Pasarela no disponible',
         status: 502,
         detail: 'No fue posible comunicarse con la pasarela de pagos. Intenta de nuevo.',
         ...base,
       };
+    case 'GATEWAY_REJECTED':
+      return {
+        type: 'about:blank',
+        title: 'La pasarela rechazó la solicitud',
+        status: 502,
+        detail: `La pasarela respondió HTTP ${error.gatewayStatus}${
+          error.gatewayType ? ` (${error.gatewayType})` : ''
+        }: ${error.reason}`,
+        ...base,
+      };
     case 'GATEWAY_TRANSACTION_MISMATCH':
       return {
-        type: `${ERROR_BASE}/gateway-transaction-mismatch`,
+        type: 'about:blank',
         title: 'Transacción de pasarela no coincide',
         status: 409,
         detail: `La transacción ${error.gatewayTransactionId} de la pasarela no coincide con la referencia, el monto o la moneda de esta compra.`,
@@ -110,7 +118,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'INVALID_WEBHOOK_SIGNATURE':
       return {
-        type: `${ERROR_BASE}/invalid-webhook-signature`,
+        type: 'about:blank',
         title: 'Firma de webhook inválida',
         status: 401,
         detail: 'La firma del webhook no es válida.',
@@ -118,7 +126,7 @@ export function domainErrorToProblem(error: DomainError, instance?: string): Pro
       };
     case 'INVALID_TRANSITION':
       return {
-        type: `${ERROR_BASE}/invalid-transition`,
+        type: 'about:blank',
         title: 'Transición de estado inválida',
         status: 409,
         detail: `No se puede pasar de ${error.from} a ${error.to}.`,

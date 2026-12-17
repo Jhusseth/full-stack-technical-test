@@ -28,7 +28,7 @@ para producción.
   `{ cardToken }`. `PayWithCardUseCase` valida el formato del token, y
   `HttpPaymentGatewayAdapter.chargeWithToken`:
   1. `GET /transactions?reference=…` (llave privada) → reintento idempotente si ya existe.
-  2. `GET /merchants/{public_key}` → `acceptance_token` (cacheado).
+  2. `GET /merchants/{public_key}` → `acceptance_token` (de un solo uso: se pide uno nuevo por cobro).
   3. `POST /transactions` (llave privada) con la firma de integridad
      `SHA-256(reference + amountInCents + currency + integritySecret)` y
      `payment_method: { type: CARD, token, installments: 1 }`.

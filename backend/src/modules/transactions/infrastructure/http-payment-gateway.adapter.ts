@@ -1,14 +1,17 @@
 import { createHmac } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../../../shared/config/configuration';
 import { safeEqual } from '../../../shared/security/safe-compare';
-import type {
-  ChargeCardTokenCommand,
-  GatewayTransactionView,
-  PaymentGatewayPort,
-  WebhookSignatureHeaders,
+import {
+  NonRetryableGatewayError,
+  type ChargeCardTokenCommand,
+  type GatewayTransactionView,
+  type PaymentGatewayPort,
+  type WebhookSignatureHeaders,
 } from '../application/ports/payment-gateway.port';
+
+export { NonRetryableGatewayError };
 
 const transactionDataSchema = z.object({
   id: z.union([z.string(), z.number()]).transform(String),
@@ -63,7 +66,8 @@ interface RequestOptions {
  *
  * Flujo directo con tarjeta tokenizada en el navegador (el backend nunca ve PAN/CVC):
  * 1. `GET /transactions?reference=…` (llave privada) → reintento idempotente.
- * 2. `GET /merchants/{public_key}` → acceptance_token del comercio (se cachea).
+ * 2. `GET /merchants/{public_key}` → acceptance_token del comercio (de un solo uso: se pide
+ *    uno nuevo por cada creación de transacción).
  * 3. `POST /transactions` (llave privada) con la firma de integridad, el token de tarjeta y los
  *    datos del cliente → transacción en la pasarela.
  * 4. Si la transacción queda PENDING, `GET /transactions/{id}` hasta estado terminal.
@@ -76,6 +80,7 @@ interface RequestOptions {
  */
 @Injectable()
 export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
+  private readonly logger = new Logger(HttpPaymentGatewayAdapter.name);
   private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init);
   /** Milisegundos base del backoff; las pruebas lo ponen en 0. */
   protected retryBaseDelayMs = 200;
@@ -83,8 +88,6 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
   /** Espera base entre consultas de estado mientras la transacción no es terminal. */
   protected pollDelayMs = 1500;
   protected readonly maxPollAttempts = 10;
-  private acceptanceToken: string | null = null;
-
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}
 
   async getTransaction(gatewayTransactionId: string): Promise<GatewayTransactionView> {
@@ -145,10 +148,12 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
     return safeEqual(checksum.trim().toLowerCase(), expected);
   }
 
+  /**
+   * El `acceptance_token` de la pasarela es de un solo uso: reutilizar el de una transacción
+   * anterior hace que el `POST /transactions` se rechace con 422 ("El token de aceptación ya
+   * fue usado"). Por eso se pide uno nuevo para cada creación de transacción.
+   */
   private async getAcceptanceToken(): Promise<string> {
-    if (this.acceptanceToken) {
-      return this.acceptanceToken;
-    }
     const payload = await this.requestWithRetries(
       `/merchants/${encodeURIComponent(this.config.PAYMENT_GATEWAY_PUBLIC_KEY)}`,
       { method: 'GET' },
@@ -157,8 +162,7 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
     if (!parsed.success) {
       throw new Error('Respuesta inválida de la pasarela de pagos (acceptance_token)');
     }
-    this.acceptanceToken = parsed.data.data.presigned_acceptance.acceptance_token;
-    return this.acceptanceToken;
+    return parsed.data.data.presigned_acceptance.acceptance_token;
   }
 
   private async createGatewayTransaction(
@@ -260,6 +264,8 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
         }
       }
     }
+    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    this.logger.warn(`Fallo llamando a la pasarela ${options.method} ${path}: ${message}`);
     throw lastError;
   }
 
@@ -288,18 +294,71 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
         response.status !== 408 &&
         response.status !== 429
       ) {
+        const rejection = await this.readGatewayRejection(response);
         throw new NonRetryableGatewayError(
-          `Pasarela rechazó la petición (HTTP ${response.status})`,
+          `Pasarela rechazó la petición (HTTP ${response.status}${
+            rejection.type ? ` ${rejection.type}` : ''
+          }): ${rejection.reason}`,
           response.status,
+          rejection.type,
+          rejection.reason,
         );
       }
       if (!response.ok) {
-        throw new Error(`Pasarela respondió HTTP ${response.status}`);
+        const body = await this.readBodySnippet(response);
+        throw new Error(`Pasarela respondió HTTP ${response.status}: ${body}`);
       }
       return (await response.json()) as unknown;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Lee un fragmento del cuerpo de una respuesta de error de la pasarela para diagnóstico
+   * (nunca contiene datos de tarjeta; la pasarela no los devuelve). Máximo 500 caracteres.
+   */
+  private async readBodySnippet(response: Response): Promise<string> {
+    try {
+      const text = await response.text();
+      return text.slice(0, 500);
+    } catch {
+      return '(sin cuerpo)';
+    }
+  }
+
+  /**
+   * Extrae el tipo y el motivo legibles del error de la pasarela. Formato esperado:
+   * `{ "error": { "type": "INPUT_VALIDATION_ERROR", "messages": { campo: ["motivo"] } } }`,
+   * donde `messages` también puede ser un array de strings o faltar.
+   */
+  private async readGatewayRejection(
+    response: Response,
+  ): Promise<{ type: string | null; reason: string }> {
+    let raw = '';
+    try {
+      raw = await response.text();
+    } catch {
+      return { type: null, reason: '(sin cuerpo)' };
+    }
+    const fallback = raw.slice(0, 500) || '(sin cuerpo)';
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown };
+      const error = parsed.error;
+      if (error && typeof error === 'object') {
+        const candidate = error as { type?: unknown; reason?: unknown; messages?: unknown };
+        const type = typeof candidate.type === 'string' ? candidate.type : null;
+        const messages = flattenGatewayMessages(candidate.messages);
+        if (typeof candidate.reason === 'string' && candidate.reason.trim()) {
+          messages.push(candidate.reason.trim());
+        }
+        const reason = messages.join('; ') || fallback;
+        return { type, reason };
+      }
+    } catch {
+      // El cuerpo no es JSON: se usa el texto tal cual.
+    }
+    return { type: null, reason: fallback };
   }
 
   protected sleep(ms: number): Promise<void> {
@@ -310,12 +369,17 @@ export class HttpPaymentGatewayAdapter implements PaymentGatewayPort {
   }
 }
 
-export class NonRetryableGatewayError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number,
-  ) {
-    super(message);
-    this.name = 'NonRetryableGatewayError';
+function flattenGatewayMessages(value: unknown, field?: string): string[] {
+  if (typeof value === 'string') {
+    return [field ? `${field}: ${value}` : value];
   }
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => flattenGatewayMessages(item, field));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).flatMap(([key, item]) =>
+      flattenGatewayMessages(item, key),
+    );
+  }
+  return [];
 }

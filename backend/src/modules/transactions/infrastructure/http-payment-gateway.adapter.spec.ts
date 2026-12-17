@@ -24,6 +24,7 @@ function jsonResponse(status: number, payload: unknown): Response {
     ok: status >= 200 && status < 300,
     status,
     json: async () => payload,
+    text: async () => JSON.stringify(payload),
   } as unknown as Response;
 }
 
@@ -261,13 +262,22 @@ describe('HttpPaymentGatewayAdapter — chargeWithToken', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
-  it('cachea el acceptance_token y omite phone_number si el cliente no tiene teléfono', async () => {
+  it('pide un acceptance_token nuevo en cada cobro (es de un solo uso) y omite phone_number si el cliente no tiene teléfono', async () => {
     const fetchImpl = jest
       .fn()
       .mockResolvedValueOnce(emptyLookup())
-      .mockResolvedValueOnce(merchantResponse())
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          data: { presigned_acceptance: { acceptance_token: 'acceptance-token-1' } },
+        }),
+      )
       .mockResolvedValueOnce(jsonResponse(200, transactionWithCard()))
       .mockResolvedValueOnce(emptyLookup())
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          data: { presigned_acceptance: { acceptance_token: 'acceptance-token-2' } },
+        }),
+      )
       .mockResolvedValueOnce(jsonResponse(200, transactionWithCard()));
     const adapter = build(fetchImpl);
     await adapter.chargeWithToken(chargeCommand);
@@ -278,9 +288,37 @@ describe('HttpPaymentGatewayAdapter — chargeWithToken', () => {
     const merchantCalls = fetchImpl.mock.calls.filter(([url]) =>
       String(url).includes('/merchants/'),
     );
-    expect(merchantCalls).toHaveLength(1);
-    const secondTx = fetchImpl.mock.calls[fetchImpl.mock.calls.length - 1];
+    expect(merchantCalls).toHaveLength(2);
+    const firstTx = fetchImpl.mock.calls[2];
+    const secondTx = fetchImpl.mock.calls[5];
+    expect(JSON.parse(firstTx![1].body).acceptance_token).toBe('acceptance-token-1');
+    expect(JSON.parse(secondTx![1].body).acceptance_token).toBe('acceptance-token-2');
     expect(JSON.parse(secondTx![1].body).customer_data).toEqual({ full_name: 'Ana Pérez' });
+  });
+
+  it('incluye el motivo de la pasarela cuando rechaza una petición (4xx)', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(emptyLookup())
+      .mockResolvedValueOnce(merchantResponse())
+      .mockResolvedValueOnce(
+        jsonResponse(422, {
+          error: {
+            type: 'INPUT_VALIDATION_ERROR',
+            messages: { acceptance_token: ['El token de aceptación ya fue usado'] },
+          },
+        }),
+      );
+    const error = await build(fetchImpl)
+      .chargeWithToken(chargeCommand)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(NonRetryableGatewayError);
+    expect(error).toMatchObject({
+      status: 422,
+      gatewayType: 'INPUT_VALIDATION_ERROR',
+      reason: 'acceptance_token: El token de aceptación ya fue usado',
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
   it('reintento idempotente: si ya existe una transacción con nuestra referencia no vuelve a cobrar', async () => {
