@@ -15,6 +15,8 @@ Railway Oriented Programming) e **infraestructura CloudFormation** en AWS (Cloud
 > Nomenclatura: el repositorio y el código no usan el nombre de la pasarela; se usan términos
 > como `PaymentGateway` / `payment-gateway`.
 
+**App desplegada (AWS):** https://d2eas2vsf1616z.cloudfront.net/ · **API:** https://d2eas2vsf1616z.cloudfront.net/api/v1
+
 ---
 
 ## 1. Descripción, alcance y decisiones
@@ -120,7 +122,7 @@ autoalojadas con `@fontsource`, estilo minimalista, sin emojis como iconos, foco
 
 ```mermaid
 flowchart LR
-  U[Usuario] -->|HTTPS TLS 1.2+| CF["CloudFront (dxxxx.cloudfront.net)<br/>Response Headers Policy OWASP"]
+  U[Usuario] -->|HTTPS TLS 1.2+| CF["CloudFront (d2eas2vsf1616z.cloudfront.net)<br/>Response Headers Policy OWASP"]
   CF -->|"/* (OAC, caché)"| S3["S3 privado<br/>SPA React"]
   CF -->|"/api/* (http-only:80)<br/>X-Origin-Verify"| EIP["IP elástica"]
   EIP --> EC2
@@ -451,7 +453,7 @@ Los umbrales globales de cobertura (**≥ 80 %** en líneas, ramas, funciones y 
 | `ci-backend.yml` | push (excepto `master`) y PR `backend/**` | push: `pnpm install --frozen-lockfile` → Prisma generate → Jest cobertura · PR: además Prisma validate → ESLint → Prettier → `tsc` → Testcontainers → dependency-cruiser → `pnpm audit` → build → Docker + Trivy |
 | `ci-infra.yml` | PR `infra/cloudformation/**` | `cfn-lint` → `checkov` (framework `cloudformation`) → changeset de solo lectura (si hay rol OIDC) |
 | `codeql.yml` | PR (`master`, `develop`, `certification`) / push `master` / semanal | CodeQL `javascript-typescript` (SARIF como artefacto) |
-| `cd-backend.yml` | push `master` (`backend/**`) o manual | Build → push ECR (SHA inmutable) → **tarea ECS de migración** (`prisma migrate deploy`) → nueva definición de tarea → `update-service` + `wait services-stable` → smoke test readiness |
+| `cd-backend.yml` | push `master` (`backend/**`) o manual | Build → push ECR (SHA inmutable) → nueva definición de tarea → **migraciones y seed directo contra la BD** (`prisma migrate deploy` + `prisma db seed`) → `update-service` + `wait services-stable` → smoke test readiness |
 | `cd-frontend.yml` | push `master` (`frontend/**`) o manual | Build → `s3 sync` (assets `immutable`, `index.html` `no-cache`) → invalidación CloudFront → verificación de cabeceras |
 | `cd-infra.yml` | `workflow_dispatch` (entorno `prod` con aprobación) | `preview` (changeset sin ejecutar) / `deploy` (`aws cloudformation deploy`); `delete-stack` solo escribiendo `DESTROY` |
 | `ci-e2e.yml` | tras `cd-frontend` o manual | Playwright en 3 motores + perfiles móviles contra `prod`; reporte como artefacto |
@@ -463,10 +465,10 @@ CI, revisión, historial lineal y sin push directo; commits validados con commit
 (`commitlint.config.cjs`).
 
 **Variables de repositorio (no secretas):** `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REPOSITORY`,
-`ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `MIGRATION_FAMILY`, `SPA_BUCKET`,
+`ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `GATEWAY_BASE_URL`, `GATEWAY_PUBLIC_KEY`, `SPA_BUCKET`,
 `CLOUDFRONT_DISTRIBUTION_ID`, `APP_URL`.
 
-**Secrets de GitHub (solo para `cd-infra`, nunca se usan en código):** `DATABASE_URL`,
+**Secrets de GitHub (solo para `cd-infra`/`cd-backend` como variables de entorno, nunca en código):** `DATABASE_URL`,
 `GATEWAY_PRIVATE_KEY`, `GATEWAY_INTEGRITY_SECRET`, `GATEWAY_EVENTS_SECRET`, `ORIGIN_SECRET`.
 
 **Parámetros en AWS SSM Parameter Store** (`/prod/…`, los secretos como `SecureString`
@@ -481,6 +483,12 @@ cifrados con `alias/aws/ssm`; los lee el agente de ECS al iniciar la tarea):
 | `/prod/origin-secret` | SecureString | Header `X-Origin-Verify` (32+ bytes aleatorios) |
 | `/prod/gateway/public-key` | String | Llave pública del ambiente (tokenización de tarjetas) |
 | `/prod/gateway/base-url` | String | URL base `/v1` de la pasarela sandbox |
+
+`PAYMENT_GATEWAY_BASE_URL` y `PAYMENT_GATEWAY_PUBLIC_KEY` se resuelven **en el arranque de la
+tarea** (`Secrets.ValueFrom` → SSM), igual que los secretos: el stack siembra los dos parámetros
+String desde las vars de GitHub `GATEWAY_BASE_URL` / `GATEWAY_PUBLIC_KEY` en cada `cd-infra deploy`,
+y si luego se actualiza el valor en Parameter Store, el cambio aplica al siguiente despliegue o
+reinicio del servicio sin tocar el task definition.
 
 ---
 
@@ -517,13 +525,13 @@ aws cloudformation deploy \
 ```
 
 - Salidas: `CloudFrontUrl`, `ApiUrl`, `CloudFrontDistributionId`, `BackendEip`, `EcrRepositoryUrl`,
-  `EcsClusterName`, `EcsServiceName`, `MigrationTaskFamily`, etc.
+  `EcsClusterName`, `EcsServiceName`, etc.
 - Tras el primer despliegue, carga las variables de repositorio de GitHub y haz push a `master`
   para que `cd-backend` publique la primera imagen y `cd-frontend` publique la SPA.
-- **URLs de la prueba** (sustituir `<distribution>` por el ID de tu distribución de CloudFront):
-  - SPA: `https://<distribution>.cloudfront.net/`
-  - API: `https://<distribution>.cloudfront.net/api/v1`
-  - Swagger UI (si `ENABLE_DOCS=true`): `https://<distribution>.cloudfront.net/docs`
+- **URLs de la prueba** (app desplegada en AWS):
+  - SPA: `https://d2eas2vsf1616z.cloudfront.net/`
+  - API: `https://d2eas2vsf1616z.cloudfront.net/api/v1`
+  - Swagger UI (si `ENABLE_DOCS=true`): `https://d2eas2vsf1616z.cloudfront.net/docs`
   - Mozilla Observatory: _pendiente de ejecutar sobre la URL desplegada_ (objetivo A/A+).
 - **Cierre:** `bash infra/cloudformation/scripts/delete-stack.sh prod-checkout-platform` (o
   `cd-infra` con `confirm_destroy=DESTROY`).
@@ -610,7 +618,7 @@ esos 5 valores en `.env` (o en los parámetros SSM/CloudFormation en prod):
 | `PAYMENT_GATEWAY_EVENTS_SECRET` | Secreto de eventos (`test_events_…` / `prod_events_…`) |
 
 En la pasarela configura el webhook hacia
-`https://<distribution>.cloudfront.net/api/v1/webhooks/payment-gateway` para los eventos de
+`https://d2eas2vsf1616z.cloudfront.net/api/v1/webhooks/payment-gateway` para los eventos de
 transacción. No hay pasarela simulada: Docker Compose exige estas 5 variables en `.env`.
 
 **Logs y métricas:** `payments_total{status}`, `payment_gateway_duration_seconds`,

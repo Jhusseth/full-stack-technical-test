@@ -50,13 +50,17 @@ jobs:
             "GatewayPrivateKey=${GATEWAY_PRIVATE_KEY}" \
             "GatewayIntegritySecret=${GATEWAY_INTEGRITY_SECRET}" \
             "GatewayEventsSecret=${GATEWAY_EVENTS_SECRET}" \
-            "OriginSecret=${ORIGIN_SECRET}"
+            "OriginSecret=${ORIGIN_SECRET}" \
+            "GatewayBaseUrl=${GATEWAY_BASE_URL}" \
+            "GatewayPublicKey=${GATEWAY_PUBLIC_KEY}"
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GATEWAY_PRIVATE_KEY: ${{ secrets.GATEWAY_PRIVATE_KEY }}
           GATEWAY_INTEGRITY_SECRET: ${{ secrets.GATEWAY_INTEGRITY_SECRET }}
           GATEWAY_EVENTS_SECRET: ${{ secrets.GATEWAY_EVENTS_SECRET }}
           ORIGIN_SECRET: ${{ secrets.ORIGIN_SECRET }}
+          GATEWAY_BASE_URL: ${{ vars.GATEWAY_BASE_URL }}
+          GATEWAY_PUBLIC_KEY: ${{ vars.GATEWAY_PUBLIC_KEY }}
 
       - name: CloudFormation deploy (solo con acción deploy)
         if: inputs.action == 'deploy' && inputs.confirm_destroy != 'DESTROY'
@@ -75,13 +79,17 @@ jobs:
               "GatewayPrivateKey=${GATEWAY_PRIVATE_KEY}" \
               "GatewayIntegritySecret=${GATEWAY_INTEGRITY_SECRET}" \
               "GatewayEventsSecret=${GATEWAY_EVENTS_SECRET}" \
-              "OriginSecret=${ORIGIN_SECRET}"
+              "OriginSecret=${ORIGIN_SECRET}" \
+              "GatewayBaseUrl=${GATEWAY_BASE_URL}" \
+              "GatewayPublicKey=${GATEWAY_PUBLIC_KEY}"
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GATEWAY_PRIVATE_KEY: ${{ secrets.GATEWAY_PRIVATE_KEY }}
           GATEWAY_INTEGRITY_SECRET: ${{ secrets.GATEWAY_INTEGRITY_SECRET }}
           GATEWAY_EVENTS_SECRET: ${{ secrets.GATEWAY_EVENTS_SECRET }}
           ORIGIN_SECRET: ${{ secrets.ORIGIN_SECRET }}
+          GATEWAY_BASE_URL: ${{ vars.GATEWAY_BASE_URL }}
+          GATEWAY_PUBLIC_KEY: ${{ vars.GATEWAY_PUBLIC_KEY }}
 
       - name: CloudFormation delete-stack (cierre de la prueba)
         if: inputs.confirm_destroy == 'DESTROY'

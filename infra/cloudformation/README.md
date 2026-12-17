@@ -11,10 +11,11 @@ cabeceras OWASP), ECR y ECS (cluster, tareas y servicio en modo host).
   (`vars.AWS_DEPLOY_ROLE_ARN`).
 - Los nombres de los recursos usan la convención `${Environment}-${Project}-...`
   (`prod-checkout-platform-...`) para encajar con los patrones `prod-*` que
-  autoriza el rol OIDC (`infra/cloudformation/oidc/template.yml`). Tras
+  autoriza el rol OIDC (se gestiona fuera de este repositorio). Tras
   desplegar, actualiza las variables de GitHub (`SPA_BUCKET`, `ECR_REPOSITORY`,
-  `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `MIGRATION_FAMILY`,
-  `CLOUDFRONT_DISTRIBUTION_ID`) a los nuevos nombres.
+  `ECS_CLUSTER`, `ECS_SERVICE`, `TASK_FAMILY`, `GATEWAY_BASE_URL`, `GATEWAY_PUBLIC_KEY`,
+  `CLOUDFRONT_DISTRIBUTION_ID`)
+  a los nuevos nombres.
 - Los parámetros SSM viven en `/prod/...` (antes `/checkout-platform/prod/...`).
 - Los log groups son `/ecs/prod-api` y `/ecs/prod-caddy`, y el bucket SPA es
   `prod-spa-<account>-frontend`.
@@ -28,7 +29,6 @@ cabeceras OWASP), ECR y ECS (cluster, tareas y servicio en modo host).
 | Archivo | Uso |
 |---|---|
 | `template.yaml` | Template del stack completo |
-| `oidc/template.yml` | Rol OIDC de GitHub Actions + policies (bootstrap, una vez por cuenta) |
 | `parameters.example.json` | Ejemplo de parámetros para `create-stack` / consola (sin valores reales) |
 | `scripts/upload-template.sh` | Crea (si no existe) el bucket `prod-deployments-<cuenta>`, sube la plantilla y devuelve su URL S3 |
 | `scripts/changeset-preview.sh` | Sube la plantilla a S3, crea un changeset sin ejecutarlo e imprime los cambios |
@@ -126,7 +126,6 @@ recursos no vacíos. En GitHub se usa la misma lógica en `cd-infra` con
 | `EcrRepositoryUrl` | `ecr_repository_url` |
 | `EcsClusterName` | `ecs_cluster_name` |
 | `EcsServiceName` | `ecs_service_name` |
-| `MigrationTaskFamily` | `migration_task_definition_family` |
 | `AlertsTopicArn` | `alerts_topic_arn` |
 
 ## CI/CD
