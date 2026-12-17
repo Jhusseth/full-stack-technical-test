@@ -113,7 +113,7 @@ Landing (/) ──► Productos (/products) ──► Carrito (drawer) ──►
 
 1. `POST /api/v1/transactions` con las líneas del carrito (`items[]`), contacto y entrega, y la
    cabecera `Idempotency-Key`. El servidor recalcula importes y responde `PENDING` + referencia
-   (`CHK-AAAAMMDD-NNNNNN`) + totales.
+   (`CHK-AAAAMMDD-NNNNNN-XXXXXX`, con sufijo aleatorio para no colisionar entre entornos que comparten la pasarela) + totales.
 2. **Tokenización en el navegador:** el frontend obtiene la configuración pública
    (`GET /api/v1/gateway/config` → `{ tokenizeUrl, publicKey }`) y llama directamente a
    `POST {tokenizeUrl}` con la llave pública y los datos de la tarjeta → `{ id: "tok_…",
