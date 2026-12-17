@@ -1469,7 +1469,9 @@ Resources:
       ServiceName: !Sub '${Environment}-${Project}-api'
       Cluster: !Ref EcsCluster
       TaskDefinition: !Ref ApiTaskDefinition
-      DesiredCount: 1
+      # 0 en el primer deploy: el repo ECR aun no tiene imagen (ImageTag
+      # bootstrap). cd-backend escala a 1 al publicar la primera imagen con SHA.
+      DesiredCount: 0
       LaunchType: EC2
       # Modo host: una sola tarea por instancia. Rolling con 0% mínimo para liberar el puerto 3000.
       DeploymentConfiguration:
