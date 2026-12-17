@@ -884,14 +884,20 @@ Resources:
             export AWS_REGION="${AWS::Region}"
             export AWS_DEFAULT_REGION="${AWS::Region}"
 
-            # 1) Asociar la IP elástica a esta instancia (la IP y el DNS no cambian al reemplazarla).
+            # 1) Registrar la instancia en el cluster ECS (CRITICO: va primero y se
+            #    reinicia el agente para que lea el ecs.config recien escrito; asi el
+            #    registro no depende de que los pasos siguientes funcionen).
+            mkdir -p /etc/ecs
+            echo "ECS_CLUSTER=${EcsCluster}" > /etc/ecs/ecs.config
+            systemctl enable ecs || true
+            systemctl restart ecs || systemctl start ecs || true
+
+            # 2) Asociar la IP elastica a esta instancia (la IP y el DNS no cambian al
+            #    reemplazarla). No critico: si falla, la instancia ya quedo en ECS.
             TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
             INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
-            aws ec2 associate-address --region "$AWS_REGION" --instance-id "$INSTANCE_ID" --allocation-id "${BackendEip.AllocationId}" --allow-reassociation
-
-            # 2) Registrar la instancia en el cluster ECS.
-            echo "ECS_CLUSTER=${EcsCluster}" > /etc/ecs/ecs.config
-            systemctl enable --now ecs || true
+            aws ec2 associate-address --region "$AWS_REGION" --instance-id "$INSTANCE_ID" --allocation-id "${BackendEip.AllocationId}" --allow-reassociation \
+              || echo "AVISO: no se pudo asociar la EIP; revisar permisos del InstanceRole"
 
             # 3) Instalar Caddy y el agente de CloudWatch.
             dnf install -y caddy amazon-cloudwatch-agent
