@@ -48,7 +48,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-      STACK_NAME: prod-checkout-platform
+      # Stack fantasma efímero por commit: valida la plantilla sin tocar el
+      # stack real desplegado. El prefijo "prod-" mantiene el bucket
+      # prod-deployments-<account> que usa upload-template.sh.
+      STACK_NAME: prod-ci-preview-${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -63,3 +66,13 @@ jobs:
         run: |
           bash infra/cloudformation/scripts/changeset-preview.sh \
             "$STACK_NAME" infra/cloudformation/template.yaml
+
+      - name: Limpiar stack fantasma del preview
+        if: always()
+        run: |
+          STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo "MISSING")
+          if [ "$STATUS" = "REVIEW_IN_PROGRESS" ]; then
+            aws cloudformation delete-stack --stack-name "$STACK_NAME"
+            echo "Stack fantasma $STACK_NAME eliminado."
+          fi
