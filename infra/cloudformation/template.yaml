@@ -1333,38 +1333,8 @@ Resources:
         - Key: managed_by
           Value: cloudformation
 
-  EcsCapacityProvider:
-    Type: AWS::ECS::CapacityProvider
-    Properties:
-      Name: !Sub '${Environment}-${Project}-cp'
-      AutoScalingGroupProvider:
-        AutoScalingGroupArn: !Sub 'arn:aws:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${BackendAsg}'
-        ManagedTerminationProtection: DISABLED
-        ManagedScaling:
-          Status: DISABLED
-          TargetCapacity: 100
-          MinimumScalingStepSize: 1
-          MaximumScalingStepSize: 1
-      Tags:
-        - Key: project
-          Value: !Ref Project
-        - Key: environment
-          Value: !Ref Environment
-        - Key: owner
-          Value: !Ref Owner
-        - Key: managed_by
-          Value: cloudformation
-
-  EcsClusterCapacityProviders:
-    Type: AWS::ECS::ClusterCapacityProviderAssociations
-    Properties:
-      Cluster: !Ref EcsCluster
-      CapacityProviders:
-        - !Ref EcsCapacityProvider
-      DefaultCapacityProviderStrategy:
-        - CapacityProvider: !Ref EcsCapacityProvider
-          Base: 1
-          Weight: 100
+  # Sin capacity provider: ECS no acepta ARNs de ASG con wildcard en el UUID
+  # y el managed scaling estaba deshabilitado; el servicio usa LaunchType EC2.
 
   ApiTaskDefinition:
     Type: AWS::ECS::TaskDefinition
@@ -1495,16 +1465,12 @@ Resources:
 
   EcsService:
     Type: AWS::ECS::Service
-    DependsOn: EcsClusterCapacityProviders
     Properties:
       ServiceName: !Sub '${Environment}-${Project}-api'
       Cluster: !Ref EcsCluster
       TaskDefinition: !Ref ApiTaskDefinition
       DesiredCount: 1
-      CapacityProviderStrategy:
-        - CapacityProvider: !Ref EcsCapacityProvider
-          Base: 1
-          Weight: 100
+      LaunchType: EC2
       # Modo host: una sola tarea por instancia. Rolling con 0% mínimo para liberar el puerto 3000.
       DeploymentConfiguration:
         MaximumPercent: 100
