@@ -229,14 +229,23 @@ describe('PrismaTransactionRepository', () => {
     });
   });
 
-  it('nextReference cuenta las transacciones del día y rellena a 6 dígitos', async () => {
+  it('nextReference cuenta las transacciones del día, rellena a 6 dígitos y añade sufijo aleatorio', async () => {
     const { prisma, repo } = build();
     (prisma.transaction.count as AnyMock).mockResolvedValue(122);
     const ref = await repo.nextReference(new Date('2026-12-15T23:00:00Z'));
-    expect(ref).toBe('CHK-20261215-000123');
+    expect(ref).toMatch(/^CHK-20261215-000123-[0-9A-F]{6}$/);
     expect(prisma.transaction.count).toHaveBeenCalledWith({
       where: { reference: { startsWith: 'CHK-20261215-' } },
     });
+  });
+
+  it('nextReference genera sufijos distintos para la misma secuencia (sin colisión entre entornos)', async () => {
+    const { prisma, repo } = build();
+    (prisma.transaction.count as AnyMock).mockResolvedValue(0);
+    const refs = await Promise.all(
+      Array.from({ length: 20 }, () => repo.nextReference(new Date('2026-12-15T23:00:00Z'))),
+    );
+    expect(new Set(refs).size).toBe(20);
   });
 
   it('create guarda las líneas con BigInt y crea la entrega PENDING_ASSIGNMENT', async () => {

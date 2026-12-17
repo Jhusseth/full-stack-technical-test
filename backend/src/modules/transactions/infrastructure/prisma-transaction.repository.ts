@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type {
   Prisma,
@@ -91,12 +92,22 @@ export class PrismaTransactionRepository implements TransactionRepositoryPort {
     return row ? { transaction: toDomain(row), requestHash: row.requestHash } : null;
   }
 
+  /**
+   * Referencia legible y única: `CHK-<AAAAMMDD>-<secuencia>-<sufijo aleatorio>`.
+   *
+   * El sufijo aleatorio evita colisiones cuando varias bases de datos/ambientes comparten la
+   * misma cuenta de la pasarela (p. ej. sandbox en local y producción) o cuando la secuencia
+   * diaria se reinicia tras recrear la base: la referencia es la clave de idempotencia en la
+   * pasarela, así que no puede repetirse entre entornos.
+   */
   async nextReference(now: Date): Promise<string> {
     const prefix = `CHK-${referenceDateKey(now)}-`;
     const count = await this.prisma.transaction.count({
       where: { reference: { startsWith: prefix } },
     });
-    return `${prefix}${String(count + 1).padStart(6, '0')}`;
+    const sequence = String(count + 1).padStart(6, '0');
+    const suffix = randomBytes(3).toString('hex').toUpperCase();
+    return `${prefix}${sequence}-${suffix}`;
   }
 
   async create(record: CreateTransactionRecord): Promise<Transaction> {
