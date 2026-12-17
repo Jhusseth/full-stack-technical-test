@@ -803,17 +803,20 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # AssociateAddress se autoriza contra la EIP Y la instancia: no se
+              # puede poner una condicion de tag que solo cumple la EIP.
               - Sid: AssociateOwnEip
                 Effect: Allow
                 Action:
                   - ec2:AssociateAddress
-                  - ec2:DescribeAddresses
                 Resource:
-                  - !Sub 'arn:aws:ec2:${AWS::Region}:*:elastic-ip/${BackendEip.AllocationId}'
-                  - '*'
-                Condition:
-                  StringEquals:
-                    'ec2:ResourceTag/Name': !Sub '${Environment}-${Project}-eip'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/${BackendEip.AllocationId}'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+              - Sid: DescribeAddresses
+                Effect: Allow
+                Action:
+                  - ec2:DescribeAddresses
+                Resource: '*'
               - Sid: ReadOriginSecret
                 Effect: Allow
                 Action: ssm:GetParameter
