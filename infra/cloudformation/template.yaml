@@ -64,6 +64,11 @@ Parameters:
     Default: pub_test_placeholder
     Description: Llave pública de la pasarela de pagos
 
+  GatewayConnectOrigins:
+    Type: String
+    Default: 'https://api-sandbox.co.uat.wompi.dev'
+    Description: Origen(es) de la pasarela permitidos en connect-src (separados por espacio)
+
   DatabaseUrl:
     Type: String
     NoEcho: true
@@ -1122,7 +1127,9 @@ Resources:
         Comment: HSTS, CSP, nosniff, DENY frame, referrer, permisos, COOP y CORP
         SecurityHeadersConfig:
           ContentSecurityPolicy:
-            ContentSecurityPolicy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+            # connect-src incluye el origen de la pasarela (el navegador tokeniza
+            # la tarjeta directamente contra ella).
+            ContentSecurityPolicy: !Sub "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${GatewayConnectOrigins}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
             Override: true
           ContentTypeOptions:
             Override: true
