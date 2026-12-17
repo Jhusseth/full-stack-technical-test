@@ -88,6 +88,18 @@ jobs:
           ARN=$(aws ecs register-task-definition --cli-input-json file://taskdef-new.json --query 'taskDefinition.taskDefinitionArn' --output text)
           echo "arn=$ARN" >> "$GITHUB_OUTPUT"
 
+      - name: Registrar definición de tarea de migración con la nueva imagen
+        run: |
+          IMAGE="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}"
+          aws ecs describe-task-definition --task-definition "$MIGRATION_FAMILY" \
+            --query taskDefinition > migtaskdef.json
+          NEW_DEF=$(jq --arg IMAGE "$IMAGE" '
+            .containerDefinitions |= map(.image = $IMAGE) |
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy, .deregisteredAt)
+          ' migtaskdef.json)
+          printf '%s' "$NEW_DEF" > migtaskdef-new.json
+          aws ecs register-task-definition --cli-input-json file://migtaskdef-new.json >/dev/null
+
       - name: Ejecutar tarea puntual de migraciones (prisma migrate deploy)
         run: |
           TASK_ARN=$(aws ecs run-task \
@@ -98,11 +110,15 @@ jobs:
             --query 'tasks[0].taskArn' --output text)
           echo "Migration task: $TASK_ARN"
           aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
-          EXIT_CODE=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
-            --query 'tasks[0].containers[0].exitCode' --output text)
+          TASK_DESC=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].{ExitCode:containers[0].exitCode,StopReason:stoppedReason,ContainerReason:containers[0].reason}' \
+            --output json)
+          EXIT_CODE=$(echo "$TASK_DESC" | jq -r '.ExitCode // "None"')
+          STOP_REASON=$(echo "$TASK_DESC" | jq -r '.StopReason // "N/A"')
+          CONTAINER_REASON=$(echo "$TASK_DESC" | jq -r '.ContainerReason // "N/A"')
           echo "Migration exit code: $EXIT_CODE"
           if [ "$EXIT_CODE" != "0" ]; then
-            echo "::error::La migración falló con código $EXIT_CODE"
+            echo "::error::La migración falló (exit code=${EXIT_CODE}): ${STOP_REASON} | ${CONTAINER_REASON}"
             exit 1
           fi
 
