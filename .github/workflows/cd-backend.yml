@@ -89,10 +89,13 @@ jobs:
 
       - name: Actualizar el servicio ECS y esperar estabilidad
         run: |
+          # --desired-count 1: el stack crea el servicio con 0 mientras el repo
+          # ECR no tenga imagen; tras publicar la primera, se escala aqui.
           aws ecs update-service \
             --cluster "$ECS_CLUSTER" \
             --service "$ECS_SERVICE" \
             --task-definition "${{ steps.taskdef.outputs.arn }}" \
+            --desired-count 1 \
             --force-new-deployment > /dev/null
           aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
 
